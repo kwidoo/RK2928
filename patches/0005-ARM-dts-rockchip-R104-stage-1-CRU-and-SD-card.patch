@@ -1,0 +1,234 @@
+From 6f4d44c785c021d20998e24fadd15fae0b730718 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 18:42:34 +0000
+Subject: [PATCH 5/5] ARM: dts: rockchip: R104 stage 1, CRU and SD card
+
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts |  20 +++-
+ arch/arm/boot/dts/rk2928.dtsi              |  25 +++--
+ arch/arm/configs/rk2928_r104_stage1.config | 110 +++++++++++++++++++++
+ 3 files changed, 146 insertions(+), 9 deletions(-)
+ create mode 100644 arch/arm/configs/rk2928_r104_stage1.config
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index 0b221cb68..9cc11428c 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /*
+- * GoClever R104 (MIDC410, RK2928, 1 GiB DDR3), first boot test only:
+- * serial console and an initramfs in RAM. No storage, USB, GPIO or regulator.
++ * GoClever R104 (MIDC410, RK2928, 1 GiB DDR3), stage 1:
++ * serial console, initramfs in RAM, SD card. No USB, GPIO or regulator.
+  */
+ 
+ /dts-v1/;
+@@ -12,7 +12,7 @@ / {
+ 	compatible = "goclever,r104", "rockchip,rk2928";
+ 
+ 	chosen {
+-		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 keep_bootcon ignore_loglevel rdinit=/init";
++		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 keep_bootcon ignore_loglevel clk_ignore_unused rdinit=/init";
+ 		stdout-path = "serial2:115200n8";
+ 	};
+ 
+@@ -31,3 +31,17 @@ memory@60000000 {
+ &uart2 {
+ 	status = "okay";
+ };
++
++/*
++ * The slot is wired and powered as the 3.0 kernel left it. The card detect pin
++ * and the card supply are not known, so the card is described as fixed. The
++ * 3.0 kernel runs the same card at 37.125 MHz, high speed, 4 bits.
++ */
++&sdmmc {
++	cap-sd-highspeed;
++	max-frequency = <37125000>;
++	non-removable;
++	no-sdio;
++	no-mmc;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/rk2928.dtsi b/arch/arm/boot/dts/rk2928.dtsi
+index fb2da2bf4..aa4e722f1 100644
+--- a/arch/arm/boot/dts/rk2928.dtsi
++++ b/arch/arm/boot/dts/rk2928.dtsi
+@@ -7,22 +7,21 @@
+  * GIC numbers; here SPI = n - 32 and PPI = n - 16. See resource-map.md for
+  * the evidence behind each line.
+  *
+- * No clock controller is described: mainline has no RK2928 CRU driver. The
+- * consumers below rely on the 24 MHz oscillator selection and open gates left
+- * by the boot loader. Do not enable any other device before a CRU driver
+- * exists.
++ * The CRU driver only reads the PLL and bus settings left by the previous
++ * boot stage. Boot with clk_ignore_unused until every user has a node.
+  *
+  * Left out on purpose (a node with status = "disabled" does not help here,
+  * these are looked up without checking it, or are unsafe):
+  *  - cache-controller@10138000 (PL310): the loader switches it off before the
+  *    jump; l2x0_of_init() ignores "status".
+  *  - global-timer@1013c200, local-timer@1013c600: clocked from the CPU PLL,
+- *    whose rate is unknown without a CRU driver.
++ *    not needed and not tested.
+  *  - nand-controller@10500000: a raw NAND scan can write a bad block table.
+  */
+ 
+ #include <dt-bindings/interrupt-controller/irq.h>
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
++#include <dt-bindings/clock/rk2928-cru.h>
+ 
+ / {
+ 	#address-cells = <1>;
+@@ -61,15 +60,29 @@ gic: interrupt-controller@1013d000 {
+ 		      <0x1013c100 0x0100>;
+ 	};
+ 
+-	/* SD slot. Needs CRU, pinctrl and a card supply: stays disabled. */
++	/*
++	 * FIFO depth, its address and 4 data lines: rk29_sdmmc.h, board-rk2928-sdk.c. DMA is
++	 * not described, the driver then moves the data with the CPU.
++	 */
+ 	sdmmc: mmc@10214000 {
+ 		compatible = "rockchip,rk2928-dw-mshc";
+ 		reg = <0x10214000 0x4000>;
+ 		interrupts = <GIC_SPI 14 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru HCLK_SDMMC>, <&cru SCLK_SDMMC>;
++		clock-names = "biu", "ciu";
+ 		fifo-depth = <256>;
++		data-addr = <0x200>;
++		bus-width = <4>;
+ 		status = "disabled";
+ 	};
+ 
++	cru: clock-controller@20000000 {
++		compatible = "rockchip,rk2928-cru";
++		reg = <0x20000000 0x1000>;
++		#clock-cells = <1>;
++		#reset-cells = <1>;
++	};
++
+ 	/*
+ 	 * dw_apb_timer_of.c takes the first node as clockevent and the second
+ 	 * one as clocksource, the same split as in mach-rk2928/timer.c.
+diff --git a/arch/arm/configs/rk2928_r104_stage1.config b/arch/arm/configs/rk2928_r104_stage1.config
+new file mode 100644
+index 000000000..9ba547455
+--- /dev/null
++++ b/arch/arm/configs/rk2928_r104_stage1.config
+@@ -0,0 +1,110 @@
++# RK2928 / GoClever R104, stage 1: UART console, initramfs in RAM, SD card read only.
++# Used as: make KCONFIG_ALLCONFIG=<this file> allnoconfig
++CONFIG_MMU=y
++CONFIG_ARCH_MULTIPLATFORM=y
++CONFIG_ARCH_MULTI_V7=y
++# CONFIG_ARCH_MULTI_V6 is not set
++CONFIG_ARCH_ROCKCHIP=y
++# CONFIG_SMP is not set
++CONFIG_VMSPLIT_3G=y
++CONFIG_AEABI=y
++CONFIG_ARM_THUMB=y
++CONFIG_VFP=y
++CONFIG_VFPv3=y
++CONFIG_NEON=y
++CONFIG_HZ_100=y
++CONFIG_HIGH_RES_TIMERS=y
++CONFIG_ARM_ERRATA_754322=y
++CONFIG_ARM_ERRATA_775420=y
++CONFIG_LOCALVERSION="-r104-stage1"
++# CONFIG_LOCALVERSION_AUTO is not set
++
++# Image format: raw zImage with the DTB appended, load address 0x60408000.
++CONFIG_AUTO_ZRELADDR=y
++CONFIG_USE_OF=y
++CONFIG_ARM_APPENDED_DTB=y
++# The loader passes ATAG_CORE and ATAG_CMDLINE only. Ignore both, so that the
++# root= and initrd= of a stray parameter file cannot reach this kernel.
++# CONFIG_ARM_ATAG_DTB_COMPAT is not set
++# CONFIG_ATAGS is not set
++CONFIG_KERNEL_GZIP=y
++CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
++
++# First message: UART2 at 0x20068000 (the SDK calls the same address RK29 UART2)
++CONFIG_EXPERT=y
++CONFIG_PRINTK=y
++CONFIG_PRINTK_TIME=y
++CONFIG_BUG=y
++CONFIG_KALLSYMS=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_DEBUG_LL=y
++CONFIG_DEBUG_RK29_UART2=y
++CONFIG_DEBUG_UART_8250_WORD=y
++CONFIG_DEBUG_UNCOMPRESS=y
++CONFIG_EARLY_PRINTK=y
++CONFIG_PANIC_TIMEOUT=0
++
++CONFIG_TTY=y
++CONFIG_SERIAL_8250=y
++# CONFIG_SERIAL_8250_DEPRECATED_OPTIONS is not set
++CONFIG_SERIAL_8250_CONSOLE=y
++CONFIG_SERIAL_8250_NR_UARTS=3
++CONFIG_SERIAL_8250_RUNTIME_UARTS=3
++CONFIG_SERIAL_8250_DW=y
++CONFIG_SERIAL_OF_PLATFORM=y
++
++# Userspace from RAM
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_INITRAMFS_SOURCE=""
++CONFIG_RD_GZIP=y
++CONFIG_BINFMT_ELF=y
++CONFIG_BINFMT_SCRIPT=y
++CONFIG_DEVTMPFS=y
++CONFIG_PROC_FS=y
++CONFIG_PROC_SYSCTL=y
++CONFIG_SYSFS=y
++CONFIG_SHMEM=y
++CONFIG_TMPFS=y
++CONFIG_FUTEX=y
++CONFIG_EPOLL=y
++CONFIG_SIGNALFD=y
++CONFIG_POSIX_TIMERS=y
++# busybox armhf still uses the 32-bit time system calls (sleep, nanosleep)
++CONFIG_COMPAT_32BIT_TIME=y
++CONFIG_MULTIUSER=y
++CONFIG_SYSFS_SYSCALL=y
++
++# Clock and reset controller
++CONFIG_COMMON_CLK_ROCKCHIP=y
++CONFIG_CLK_RK2928=y
++CONFIG_RESET_CONTROLLER=y
++CONFIG_DEBUG_FS=y
++
++# SD card. MMC_FORCE_READONLY refuses all commands that could change it.
++CONFIG_BLOCK=y
++CONFIG_MSDOS_PARTITION=y
++CONFIG_PM=y
++CONFIG_MMC=y
++CONFIG_MMC_FORCE_READONLY=y
++CONFIG_MMC_BLOCK=y
++CONFIG_MMC_DW=y
++CONFIG_MMC_DW_PLTFM=y
++CONFIG_MMC_DW_ROCKCHIP=y
++CONFIG_EXT4_FS=y
++CONFIG_VFAT_FS=y
++CONFIG_NLS_CODEPAGE_437=y
++CONFIG_NLS_ISO8859_1=y
++
++# No path to NAND or USB.
++# CONFIG_MTD is not set
++# CONFIG_MTD_RAW_NAND is not set
++# CONFIG_MTD_NAND_ROCKCHIP is not set
++# CONFIG_USB_SUPPORT is not set
++# CONFIG_NET is not set
++# CONFIG_MODULES is not set
++# CONFIG_DEVMEM is not set
++# CONFIG_I2C is not set
++# CONFIG_SPI is not set
++# CONFIG_WATCHDOG is not set
++# CONFIG_CPU_FREQ is not set
++# CONFIG_SUSPEND is not set
+-- 
+2.43.0
+

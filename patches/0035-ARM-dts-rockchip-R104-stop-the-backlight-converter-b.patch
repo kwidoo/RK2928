@@ -1,0 +1,32 @@
+From 002d4f31bad4c7508f2d4b9b37515b2efd023cb3 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 16:32:38 +0000
+Subject: [PATCH] ARM: dts: rockchip: R104: stop the backlight converter before
+ its PWM
+
+The PWM of the R104 backlight is inverted, duty 0 is full brightness. At
+shutdown the PWM went to 0 right after the enable pin. The tablet has died
+twice within 10 ms of that, with the battery not holding any charge. The
+cause is not proven. Wait 100 ms between the two.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index c463253be..0f003b401 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -35,6 +35,8 @@ backlight {
+ 		default-brightness-level = <4>;
+ 		enable-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
+ 		post-pwm-on-delay-ms = <30>;
++		/* duty 0 is full brightness here: let the converter stop before the PWM does */
++		pwm-off-delay-ms = <100>;
+ 	};
+ 
+ 	/* reports only, the PMIC charges on its own */
+-- 
+2.43.0
+

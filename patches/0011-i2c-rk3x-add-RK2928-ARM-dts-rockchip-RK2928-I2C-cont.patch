@@ -1,0 +1,167 @@
+From 0dbd7398b18f311019f4150bb6e140b153d648c9 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 10:42:26 +0000
+Subject: [PATCH 11/12] i2c: rk3x: add RK2928; ARM: dts: rockchip: RK2928 I2C
+ controllers
+
+Four new-style controllers. The switch from the old RK29 type is in GRF 0x144, bits 11 + n
+(mask 27 + n), read from rk30_i2c_probe() of the factory 3.0.36+ #185 kernel. All nodes are
+disabled, boards enable what they use.
+---
+ arch/arm/boot/dts/rk2928.dtsi | 97 +++++++++++++++++++++++++++++++++++
+ drivers/i2c/busses/i2c-rk3x.c | 10 ++++
+ 2 files changed, 107 insertions(+)
+
+diff --git a/arch/arm/boot/dts/rk2928.dtsi b/arch/arm/boot/dts/rk2928.dtsi
+index 630078ab0..c8cd274da 100644
+--- a/arch/arm/boot/dts/rk2928.dtsi
++++ b/arch/arm/boot/dts/rk2928.dtsi
+@@ -33,6 +33,10 @@ / {
+ 
+ 	aliases {
+ 		gpio3 = &gpio3;
++		i2c0 = &i2c0;
++		i2c1 = &i2c1;
++		i2c2 = &i2c2;
++		i2c3 = &i2c3;
+ 		serial2 = &uart2;
+ 	};
+ 
+@@ -145,6 +149,39 @@ pwm0_pin: pwm0-pin {
+ 				rockchip,pins = <0 RK_PD2 1 &pcfg_pull_none>;
+ 			};
+ 		};
++
++		/* The reset state of the pads; the 3.0 kernel does not change it for I2C. */
++		pcfg_pull_default: pcfg-pull-default {
++			bias-pull-pin-default;
++		};
++
++		i2c0 {
++			i2c0_xfer: i2c0-xfer {
++				rockchip,pins = <0 RK_PA0 1 &pcfg_pull_default>,
++						<0 RK_PA1 1 &pcfg_pull_default>;
++			};
++		};
++
++		i2c1 {
++			i2c1_xfer: i2c1-xfer {
++				rockchip,pins = <0 RK_PA2 1 &pcfg_pull_default>,
++						<0 RK_PA3 1 &pcfg_pull_default>;
++			};
++		};
++
++		i2c2 {
++			i2c2_xfer: i2c2-xfer {
++				rockchip,pins = <2 RK_PC4 3 &pcfg_pull_default>,
++						<2 RK_PC5 3 &pcfg_pull_default>;
++			};
++		};
++
++		i2c3 {
++			i2c3_xfer: i2c3-xfer {
++				rockchip,pins = <0 RK_PA6 1 &pcfg_pull_default>,
++						<0 RK_PA7 1 &pcfg_pull_default>;
++			};
++		};
+ 	};
+ 
+ 	lcdc: display-controller@1010e000 {
+@@ -187,6 +224,66 @@ timer1: timer@20046000 {
+ 		clock-names = "timer";
+ 	};
+ 
++	/*
++	 * The driver needs the i2cN aliases: N selects the bit in GRF_SOC_CON1
++	 * that connects the new I2C controller instead of the RK29 one.
++	 */
++	i2c1: i2c@20056000 {
++		compatible = "rockchip,rk2928-i2c";
++		reg = <0x20056000 0x1000>;
++		interrupts = <GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru PCLK_I2C1>;
++		clock-names = "i2c";
++		rockchip,grf = <&grf>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&i2c1_xfer>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
++	i2c2: i2c@2005a000 {
++		compatible = "rockchip,rk2928-i2c";
++		reg = <0x2005a000 0x1000>;
++		interrupts = <GIC_SPI 26 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru PCLK_I2C2>;
++		clock-names = "i2c";
++		rockchip,grf = <&grf>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&i2c2_xfer>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
++	i2c3: i2c@2005e000 {
++		compatible = "rockchip,rk2928-i2c";
++		reg = <0x2005e000 0x1000>;
++		interrupts = <GIC_SPI 27 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru PCLK_I2C3>;
++		clock-names = "i2c";
++		rockchip,grf = <&grf>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&i2c3_xfer>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
++	i2c0: i2c@20072000 {
++		compatible = "rockchip,rk2928-i2c";
++		reg = <0x20072000 0x1000>;
++		interrupts = <GIC_SPI 24 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru PCLK_I2C0>;
++		clock-names = "i2c";
++		rockchip,grf = <&grf>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&i2c0_xfer>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
+ 	uart2: serial@20068000 {
+ 		compatible = "snps,dw-apb-uart";
+ 		reg = <0x20068000 0x400>;
+diff --git a/drivers/i2c/busses/i2c-rk3x.c b/drivers/i2c/busses/i2c-rk3x.c
+index 6aa4f1f06..457f984e0 100644
+--- a/drivers/i2c/busses/i2c-rk3x.c
++++ b/drivers/i2c/busses/i2c-rk3x.c
+@@ -1177,6 +1177,12 @@ static const struct rk3x_i2c_soc_data rv1126_soc_data = {
+ 	.calc_timings = rk3x_i2c_v1_calc_timings,
+ };
+ 
++/* GRF_SOC_CON1, the same bits as on RK3066 */
++static const struct rk3x_i2c_soc_data rk2928_soc_data = {
++	.grf_offset = 0x144,
++	.calc_timings = rk3x_i2c_v0_calc_timings,
++};
++
+ static const struct rk3x_i2c_soc_data rk3066_soc_data = {
+ 	.grf_offset = 0x154,
+ 	.calc_timings = rk3x_i2c_v0_calc_timings,
+@@ -1211,6 +1217,10 @@ static const struct of_device_id rk3x_i2c_match[] = {
+ 		.compatible = "rockchip,rv1126-i2c",
+ 		.data = &rv1126_soc_data
+ 	},
++	{
++		.compatible = "rockchip,rk2928-i2c",
++		.data = &rk2928_soc_data
++	},
+ 	{
+ 		.compatible = "rockchip,rk3066-i2c",
+ 		.data = &rk3066_soc_data
+-- 
+2.43.0
+

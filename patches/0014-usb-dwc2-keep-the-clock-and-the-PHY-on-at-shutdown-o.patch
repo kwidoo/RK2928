@@ -1,0 +1,38 @@
+From ea841e3e28b4439732a19b6201280661a2faf4af Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 11:28:45 +0000
+Subject: [PATCH] usb: dwc2: keep the clock and the PHY on at shutdown on
+ RK2928
+
+The first restart from 6.1 on the board hung before "Restarting system"
+with Wi-Fi active. The driver turns the bus clock off without stopping
+the host. That this is the cause is an assumption, not proven yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/usb/dwc2/platform.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
+index 4464c7b1f..c5403fe98 100644
+--- a/drivers/usb/dwc2/platform.c
++++ b/drivers/usb/dwc2/platform.c
+@@ -341,7 +341,14 @@ static void dwc2_driver_shutdown(struct platform_device *dev)
+ 	if (hsotg->ll_hw_enabled) {
+ 		dwc2_disable_global_interrupts(hsotg);
+ 		synchronize_irq(hsotg->irq);
+-		dwc2_lowlevel_hw_disable(hsotg);
++		/*
++		 * The host is not stopped here and drivers of USB devices may
++		 * still submit transfers. On RK2928 a register access without
++		 * the bus clock hangs the CPU, so leave the clock and the PHY on.
++		 */
++		if (!of_device_is_compatible(dev->dev.of_node,
++					     "rockchip,rk2928-usb"))
++			dwc2_lowlevel_hw_disable(hsotg);
+ 	}
+ }
+ 
+-- 
+2.43.0
+

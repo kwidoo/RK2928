@@ -1,0 +1,260 @@
+From d707bf1958535bb3cd0a06149bf21cd13491c3fb Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 10:45:31 +0000
+Subject: [PATCH 12/12] ARM: dts: rockchip: R104 touchscreen
+
+FocalTech FT5406 at I2C2 address 0x38, reset GPIO3_C3, interrupt GPIO3_C7. The mainline
+edt-ft5x06 driver reads it as a generic FT5x06; no driver change is needed.
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts    |  34 +++
+ .../arm/configs/rk2928_r104_stagetouch.config | 193 ++++++++++++++++++
+ 2 files changed, 227 insertions(+)
+ create mode 100644 arch/arm/configs/rk2928_r104_stagetouch.config
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index f93ec60ec..99aa76ab5 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -98,6 +98,40 @@ &pwm0 {
+ 	status = "okay";
+ };
+ 
++/*
++ * FocalTech FT5406, vendor ID 0x79. Address, pins and the falling edge come from the
++ * factory kernel (board table 0xc0429104, platform data 0xc0cb0a9c). The panel
++ * reports the 600 line axis first, the 3.0 driver swaps the two as well.
++ * The supply is not switchable as far as known, it stays on after 3.0.
++ */
++&i2c2 {
++	clock-frequency = <100000>;
++	status = "okay";
++
++	touchscreen@38 {
++		compatible = "edt,edt-ft5406";
++		reg = <0x38>;
++		interrupt-parent = <&gpio3>;
++		interrupts = <RK_PC7 IRQ_TYPE_EDGE_FALLING>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&touch_pins>;
++		reset-gpios = <&gpio3 RK_PC3 GPIO_ACTIVE_LOW>;
++		/* sizes before the swap */
++		touchscreen-size-x = <600>;
++		touchscreen-size-y = <1024>;
++		touchscreen-swapped-x-y;
++	};
++};
++
++&pinctrl {
++	touch {
++		touch_pins: touch-pins {
++			rockchip,pins = <3 RK_PC3 RK_FUNC_GPIO &pcfg_pull_default>,
++					<3 RK_PC7 RK_FUNC_GPIO &pcfg_pull_default>;
++		};
++	};
++};
++
+ &usb_host {
+ 	status = "okay";
+ };
+diff --git a/arch/arm/configs/rk2928_r104_stagetouch.config b/arch/arm/configs/rk2928_r104_stagetouch.config
+new file mode 100644
+index 000000000..869dd43bd
+--- /dev/null
++++ b/arch/arm/configs/rk2928_r104_stagetouch.config
+@@ -0,0 +1,193 @@
++# RK2928 / GoClever R104, touch stage: Debian userspace, Wi-Fi, display, touchscreen, SD card read only, all writes in RAM.
++# Used as: make KCONFIG_ALLCONFIG=<this file> allnoconfig
++CONFIG_MMU=y
++CONFIG_ARCH_MULTIPLATFORM=y
++CONFIG_ARCH_MULTI_V7=y
++# CONFIG_ARCH_MULTI_V6 is not set
++CONFIG_ARCH_ROCKCHIP=y
++# CONFIG_SMP is not set
++CONFIG_VMSPLIT_3G=y
++CONFIG_AEABI=y
++CONFIG_ARM_THUMB=y
++CONFIG_VFP=y
++CONFIG_VFPv3=y
++CONFIG_NEON=y
++CONFIG_HZ_100=y
++CONFIG_HIGH_RES_TIMERS=y
++CONFIG_ARM_ERRATA_754322=y
++CONFIG_ARM_ERRATA_775420=y
++CONFIG_LOCALVERSION="-r104-touch"
++# CONFIG_LOCALVERSION_AUTO is not set
++
++# Image format: raw zImage with the DTB appended, load address 0x60408000.
++CONFIG_AUTO_ZRELADDR=y
++CONFIG_USE_OF=y
++CONFIG_ARM_APPENDED_DTB=y
++# The loader passes ATAG_CORE and ATAG_CMDLINE only. Ignore both, so that the
++# root= and initrd= of a stray parameter file cannot reach this kernel.
++# CONFIG_ARM_ATAG_DTB_COMPAT is not set
++# CONFIG_ATAGS is not set
++# XZ: the module needs an image below 4 MiB
++CONFIG_KERNEL_XZ=y
++CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
++
++# First message: UART2 at 0x20068000 (the SDK calls the same address RK29 UART2)
++CONFIG_EXPERT=y
++CONFIG_PRINTK=y
++CONFIG_PRINTK_TIME=y
++CONFIG_DYNAMIC_DEBUG_CORE=y
++CONFIG_BUG=y
++CONFIG_KALLSYMS=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_DEBUG_LL=y
++CONFIG_DEBUG_RK29_UART2=y
++CONFIG_DEBUG_UART_8250_WORD=y
++CONFIG_DEBUG_UNCOMPRESS=y
++CONFIG_EARLY_PRINTK=y
++CONFIG_PANIC_TIMEOUT=0
++
++CONFIG_TTY=y
++CONFIG_SERIAL_8250=y
++# CONFIG_SERIAL_8250_DEPRECATED_OPTIONS is not set
++CONFIG_SERIAL_8250_CONSOLE=y
++CONFIG_SERIAL_8250_NR_UARTS=3
++CONFIG_SERIAL_8250_RUNTIME_UARTS=3
++CONFIG_SERIAL_8250_DW=y
++CONFIG_SERIAL_OF_PLATFORM=y
++
++# Userspace from RAM
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_INITRAMFS_SOURCE=""
++CONFIG_RD_GZIP=y
++CONFIG_BINFMT_ELF=y
++CONFIG_BINFMT_SCRIPT=y
++CONFIG_DEVTMPFS=y
++CONFIG_PROC_FS=y
++CONFIG_PROC_SYSCTL=y
++CONFIG_SYSFS=y
++CONFIG_SHMEM=y
++CONFIG_TMPFS=y
++CONFIG_FUTEX=y
++CONFIG_EPOLL=y
++CONFIG_SIGNALFD=y
++CONFIG_POSIX_TIMERS=y
++# busybox armhf still uses the 32-bit time system calls (sleep, nanosleep)
++CONFIG_COMPAT_32BIT_TIME=y
++CONFIG_MULTIUSER=y
++CONFIG_SYSFS_SYSCALL=y
++
++# Clock and reset controller
++CONFIG_COMMON_CLK_ROCKCHIP=y
++CONFIG_CLK_RK2928=y
++CONFIG_RESET_CONTROLLER=y
++CONFIG_DEBUG_FS=y
++
++# SD card. MMC_FORCE_READONLY refuses all commands that could change it.
++CONFIG_BLOCK=y
++CONFIG_MSDOS_PARTITION=y
++CONFIG_PM=y
++CONFIG_MMC=y
++CONFIG_MMC_FORCE_READONLY=y
++CONFIG_MMC_BLOCK=y
++CONFIG_MMC_DW=y
++CONFIG_MMC_DW_PLTFM=y
++CONFIG_MMC_DW_ROCKCHIP=y
++CONFIG_EXT4_FS=y
++CONFIG_VFAT_FS=y
++CONFIG_NLS_CODEPAGE_437=y
++CONFIG_NLS_ISO8859_1=y
++
++# No path to NAND, no USB storage.
++# CONFIG_MTD is not set
++# CONFIG_MTD_RAW_NAND is not set
++# CONFIG_MTD_NAND_ROCKCHIP is not set
++# CONFIG_MODULES is not set
++# CONFIG_DEVMEM is not set
++# CONFIG_SPI is not set
++# CONFIG_WATCHDOG is not set
++# CONFIG_CPU_FREQ is not set
++# CONFIG_SUSPEND is not set
++# CONFIG_MAGIC_SYSRQ is not set
++
++# What Debian 8 needs: udev talks over netlink, ssh and syslog use sockets
++CONFIG_OVERLAY_FS=y
++CONFIG_TMPFS_XATTR=y
++CONFIG_TMPFS_POSIX_ACL=y
++CONFIG_NET=y
++CONFIG_UNIX=y
++CONFIG_INET=y
++CONFIG_PACKET=y
++CONFIG_UNIX98_PTYS=y
++CONFIG_FILE_LOCKING=y
++CONFIG_INOTIFY_USER=y
++CONFIG_FHANDLE=y
++CONFIG_TIMERFD=y
++CONFIG_EVENTFD=y
++CONFIG_AIO=y
++CONFIG_ADVISE_SYSCALLS=y
++CONFIG_SYSVIPC=y
++CONFIG_POSIX_MQUEUE=y
++CONFIG_SECCOMP=y
++CONFIG_SECCOMP_FILTER=y
++CONFIG_KUSER_HELPERS=y
++CONFIG_PROC_PAGE_MONITOR=y
++
++# USB host port with the internal RTL8188CUS
++CONFIG_REGULATOR=y
++CONFIG_REGULATOR_FIXED_VOLTAGE=y
++CONFIG_PINCTRL=y
++CONFIG_GPIOLIB=y
++CONFIG_PINCTRL_ROCKCHIP=y
++CONFIG_GPIO_ROCKCHIP=y
++CONFIG_PHY_RK2928_USB=y
++CONFIG_USB_SUPPORT=y
++CONFIG_USB=y
++CONFIG_USB_ANNOUNCE_NEW_DEVICES=y
++CONFIG_USB_DWC2=y
++CONFIG_USB_DWC2_HOST=y
++# USB_STORAGE stays off on purpose
++
++# Two drivers know this chip. rtl8192cu binds first, the stage 3 script can switch to rtl8xxxu.
++CONFIG_WIRELESS=y
++CONFIG_CFG80211=y
++CONFIG_CFG80211_WEXT=y
++CONFIG_MAC80211=y
++CONFIG_MAC80211_RC_MINSTREL=y
++CONFIG_MAC80211_RC_DEFAULT_MINSTREL=y
++CONFIG_NETDEVICES=y
++CONFIG_WLAN=y
++CONFIG_WLAN_VENDOR_REALTEK=y
++CONFIG_RTL_CARDS=y
++CONFIG_RTL8192CU=y
++# CONFIG_RTLWIFI_DEBUG is not set
++CONFIG_RTL8XXXU=y
++CONFIG_RTL8XXXU_UNTESTED=y
++CONFIG_FW_LOADER=y
++CONFIG_EXTRA_FIRMWARE="rtlwifi/rtl8192cufw.bin rtlwifi/rtl8192cufw_A.bin rtlwifi/rtl8192cufw_B.bin rtlwifi/rtl8192cufw_TMSC.bin"
++CONFIG_EXTRA_FIRMWARE_DIR="firmware-r104"
++
++# Display: own LCDC driver, text console, PWM backlight, logo as a colour check
++CONFIG_VT=y
++CONFIG_VT_CONSOLE=y
++CONFIG_HW_CONSOLE=y
++CONFIG_INPUT=y
++CONFIG_FB=y
++CONFIG_FB_RK2928=y
++CONFIG_FRAMEBUFFER_CONSOLE=y
++CONFIG_LOGO=y
++CONFIG_LOGO_LINUX_CLUT224=y
++CONFIG_PWM=y
++CONFIG_PWM_ROCKCHIP=y
++CONFIG_BACKLIGHT_CLASS_DEVICE=y
++CONFIG_BACKLIGHT_PWM=y
++# CONFIG_INPUT_KEYBOARD is not set
++# CONFIG_INPUT_MOUSE is not set
++# CONFIG_SERIO is not set
++
++# Touchscreen on I2C2. No I2C_CHARDEV: user space must not reach the PMIC.
++CONFIG_I2C=y
++CONFIG_I2C_RK3X=y
++CONFIG_INPUT_EVDEV=y
++CONFIG_INPUT_TOUCHSCREEN=y
++CONFIG_TOUCHSCREEN_EDT_FT5X06=y
++# CONFIG_I2C_CHARDEV is not set
+-- 
+2.43.0
+

@@ -1,0 +1,428 @@
+From abacb70c7a40ba4c597f7aa3ba5f5ce02a801749 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 12:05:42 +0000
+Subject: [PATCH 32/34] media: i2c: add a driver for the GalaxyCore GC0308
+
+Register table of the factory 3.0 kernel, flip and test pattern controls.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/media/i2c/Kconfig  |   6 +
+ drivers/media/i2c/Makefile |   1 +
+ drivers/media/i2c/gc0308.c | 375 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 382 insertions(+)
+ create mode 100644 drivers/media/i2c/gc0308.c
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 5c7ca1321..72c961337 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -54,6 +54,12 @@ config VIDEO_AR0521
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called ar0521.
+ 
++config VIDEO_GC0308
++	tristate "GalaxyCore GC0308 sensor support"
++	depends on I2C && VIDEO_DEV
++	help
++	  VGA camera sensor with a parallel YUV output.
++
+ config VIDEO_HI556
+ 	tristate "Hynix Hi-556 sensor support"
+ 	depends on I2C && VIDEO_DEV
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index 0a2933103..fae0036da 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -33,6 +33,7 @@ obj-$(CONFIG_VIDEO_DW9714) += dw9714.o
+ obj-$(CONFIG_VIDEO_DW9768) += dw9768.o
+ obj-$(CONFIG_VIDEO_DW9807_VCM) += dw9807-vcm.o
+ obj-$(CONFIG_VIDEO_ET8EK8) += et8ek8/
++obj-$(CONFIG_VIDEO_GC0308) += gc0308.o
+ obj-$(CONFIG_VIDEO_HI556) += hi556.o
+ obj-$(CONFIG_VIDEO_HI846) += hi846.o
+ obj-$(CONFIG_VIDEO_HI847) += hi847.o
+diff --git a/drivers/media/i2c/gc0308.c b/drivers/media/i2c/gc0308.c
+new file mode 100644
+index 000000000..48dfd75c7
+--- /dev/null
++++ b/drivers/media/i2c/gc0308.c
+@@ -0,0 +1,375 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * GalaxyCore GC0308 VGA sensor on a parallel bus, for Linux 6.1.
++ *
++ * The register table is the one of the factory 3.0.36+ kernel of the GoClever
++ * R104 (0xc0ceb2c0 in Image.bin), so the image has the vendor's tuning for this
++ * module. The device tree binding is that of the later mainline gc0308 driver,
++ * which needs the CCI helpers that 6.1 does not have.
++ *
++ * The supplies are not touched: on the R104 both camera rails stay on after 3.0.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-subdev.h>
++
++#define GC0308_ID		0x9b
++#define GC0308_WIDTH		640
++#define GC0308_HEIGHT		480
++#define GC0308_XCLK		24000000
++
++#define REG_ID			0x00
++#define REG_MODE1		0x14	/* bit 1 flip, bit 0 mirror */
++#define MODE1_CFA		0x10
++#define REG_DEBUG2		0x2e	/* bits 1:0 test image */
++#define REG_PAGE		0xfe	/* bit 7 soft reset */
++
++struct gc0308 {
++	struct v4l2_subdev sd;
++	struct v4l2_ctrl_handler hdl;
++	struct v4l2_ctrl *hflip, *vflip, *pattern;
++	struct clk *xclk;
++	struct gpio_desc *reset, *pwdn;
++	struct mutex lock;		/* power state and registers */
++	bool on;
++};
++
++static const u8 gc0308_init_regs[][2] = {
++	{0xd2, 0x10}, {0x22, 0x55}, {0x03, 0x01}, {0x04, 0x2c}, {0x5a, 0x56},
++	{0x5b, 0x40}, {0x5c, 0x4a}, {0x22, 0x57}, {0x01, 0xfa}, {0x02, 0x70},
++	{0x0f, 0x01}, {0xe2, 0x00}, {0xe3, 0x64}, {0xe4, 0x02}, {0xe5, 0x58},
++	{0xe6, 0x03}, {0xe7, 0x20}, {0xe8, 0x04}, {0xe9, 0xb0}, {0xea, 0x09},
++	{0xeb, 0xc4}, {0x05, 0x00}, {0x06, 0x00}, {0x07, 0x00}, {0x08, 0x00},
++	{0x09, 0x01}, {0x0a, 0xe8}, {0x0b, 0x02}, {0x0c, 0x88}, {0x0d, 0x02},
++	{0x0e, 0x02}, {0x10, 0x22}, {0x11, 0xfd}, {0x12, 0x2a}, {0x13, 0x00},
++	{0x15, 0x0a}, {0x16, 0x05}, {0x17, 0x01}, {0x18, 0x44}, {0x19, 0x44},
++	{0x1a, 0x1e}, {0x1b, 0x00}, {0x1c, 0xc1}, {0x1d, 0x08}, {0x1e, 0x60},
++	{0x1f, 0x03}, {0x20, 0xff}, {0x21, 0xf8}, {0x22, 0x57}, {0x24, 0xa2},
++	{0x25, 0x0f}, {0x26, 0x06}, {0x2f, 0x01}, {0x30, 0xf7}, {0x31, 0x50},
++	{0x32, 0x00}, {0x39, 0x04}, {0x3a, 0x18}, {0x3b, 0x20}, {0x3c, 0x00},
++	{0x3d, 0x00}, {0x3e, 0x00}, {0x3f, 0x00}, {0x50, 0x10}, {0x53, 0x82},
++	{0x54, 0x80}, {0x55, 0x80}, {0x56, 0x82}, {0x8b, 0x40}, {0x8c, 0x40},
++	{0x8d, 0x40}, {0x8e, 0x2e}, {0x8f, 0x2e}, {0x90, 0x2e}, {0x91, 0x3c},
++	{0x92, 0x50}, {0x5d, 0x12}, {0x5e, 0x1a}, {0x5f, 0x24}, {0x60, 0x07},
++	{0x61, 0x15}, {0x62, 0x0f}, {0x64, 0x03}, {0x66, 0xe8}, {0x67, 0x86},
++	{0x68, 0xa2}, {0x69, 0x18}, {0x6a, 0x0f}, {0x6b, 0x00}, {0x6c, 0x5f},
++	{0x6d, 0x8f}, {0x6e, 0x55}, {0x6f, 0x38}, {0x70, 0x15}, {0x71, 0x33},
++	{0x72, 0xdc}, {0x73, 0x80}, {0x74, 0x02}, {0x75, 0x3f}, {0x76, 0x02},
++	{0x77, 0x36}, {0x78, 0x88}, {0x79, 0x81}, {0x7a, 0x81}, {0x7b, 0x22},
++	{0x7c, 0xff}, {0x93, 0x48}, {0x94, 0x00}, {0x95, 0x05}, {0x96, 0xe8},
++	{0x97, 0x40}, {0x98, 0xf0}, {0xb1, 0x38}, {0xb2, 0x38}, {0xbd, 0x38},
++	{0xbe, 0x36}, {0xd0, 0xc9}, {0xd1, 0x10}, {0xd3, 0x40}, {0xd5, 0xf2},
++	{0xd6, 0x16}, {0xdb, 0x92}, {0xdc, 0xa5}, {0xdf, 0x23}, {0xd9, 0x00},
++	{0xda, 0x00}, {0xe0, 0x09}, {0xed, 0x04}, {0xee, 0xa0}, {0xef, 0x40},
++	{0x80, 0x03}, {0x80, 0x03}, {0x9f, 0x10}, {0xa0, 0x20}, {0xa1, 0x38},
++	{0xa2, 0x4e}, {0xa3, 0x63}, {0xa4, 0x76}, {0xa5, 0x87}, {0xa6, 0xa2},
++	{0xa7, 0xb8}, {0xa8, 0xca}, {0xa9, 0xd8}, {0xaa, 0xe3}, {0xab, 0xeb},
++	{0xac, 0xf0}, {0xad, 0xf8}, {0xae, 0xfd}, {0xaf, 0xff}, {0xc0, 0x00},
++	{0xc1, 0x10}, {0xc2, 0x1c}, {0xc3, 0x30}, {0xc4, 0x43}, {0xc5, 0x54},
++	{0xc6, 0x65}, {0xc7, 0x75}, {0xc8, 0x93}, {0xc9, 0xb0}, {0xca, 0xcb},
++	{0xcb, 0xe6}, {0xcc, 0xff}, {0xf0, 0x02}, {0xf1, 0x01}, {0xf2, 0x01},
++	{0xf3, 0x30}, {0xf9, 0x9f}, {0xfa, 0x78}, {0xfe, 0x01}, {0x00, 0xf5},
++	{0x02, 0x1a}, {0x0a, 0xa0}, {0x0b, 0x60}, {0x0c, 0x08}, {0x0e, 0x4c},
++	{0x0f, 0x39}, {0x11, 0x3f}, {0x12, 0x72}, {0x13, 0x13}, {0x14, 0x42},
++	{0x15, 0x43}, {0x16, 0xc2}, {0x17, 0xa8}, {0x18, 0x18}, {0x19, 0x40},
++	{0x1a, 0xd0}, {0x1b, 0xf5}, {0x70, 0x40}, {0x71, 0x58}, {0x72, 0x30},
++	{0x73, 0x48}, {0x74, 0x20}, {0x75, 0x60}, {0x77, 0x20}, {0x78, 0x32},
++	{0x30, 0x03}, {0x31, 0x40}, {0x32, 0xe0}, {0x33, 0xe0}, {0x34, 0xe0},
++	{0x35, 0xb0}, {0x36, 0xc0}, {0x37, 0xc0}, {0x38, 0x04}, {0x39, 0x09},
++	{0x3a, 0x12}, {0x3b, 0x1c}, {0x3c, 0x28}, {0x3d, 0x31}, {0x3e, 0x44},
++	{0x3f, 0x57}, {0x40, 0x6c}, {0x41, 0x81}, {0x42, 0x94}, {0x43, 0xa7},
++	{0x44, 0xb8}, {0x45, 0xd6}, {0x46, 0xee}, {0x47, 0x0d}, {0xfe, 0x00},
++	{0xfe, 0x00}, {0x10, 0x26}, {0x11, 0x0d}, {0x1a, 0x2a}, {0x1c, 0x49},
++	{0x1d, 0x9a}, {0x1e, 0x61}, {0x3a, 0x20}, {0x50, 0x14}, {0x53, 0x80},
++	{0x56, 0x80}, {0x8b, 0x20}, {0x8c, 0x20}, {0x8d, 0x20}, {0x8e, 0x14},
++	{0x8f, 0x10}, {0x90, 0x14}, {0x94, 0x02}, {0x95, 0x07}, {0x96, 0xe0},
++	{0xb1, 0x40}, {0xb2, 0x40}, {0xb3, 0x48}, {0xb6, 0xe0}, {0xd0, 0xcb},
++	{0xd3, 0x40}, {0xf2, 0x02}, {0xf7, 0x12}, {0xf8, 0x0a}, {0xfe, 0x01},
++	{0x02, 0x20}, {0x04, 0x10}, {0x05, 0x08}, {0x06, 0x20}, {0x08, 0x0a},
++	{0x0e, 0x44}, {0x0f, 0x32}, {0x10, 0x41}, {0x11, 0x37}, {0x12, 0x22},
++	{0x13, 0x19}, {0x14, 0x44}, {0x15, 0x44}, {0x19, 0x50}, {0x1a, 0xd8},
++	{0x32, 0x10}, {0x35, 0x00}, {0x36, 0x80}, {0x37, 0x00}, {0xfe, 0x00},
++	{0xd2, 0x90}, {0x9f, 0x0e}, {0xa0, 0x1c}, {0xa1, 0x34}, {0xa2, 0x48},
++	{0xa3, 0x5a}, {0xa4, 0x6b}, {0xa5, 0x7b}, {0xa6, 0x95}, {0xa7, 0xab},
++	{0xa8, 0xbf}, {0xa9, 0xce}, {0xaa, 0xd9}, {0xab, 0xe4}, {0xac, 0xec},
++	{0xad, 0xf7}, {0xae, 0xfd}, {0xaf, 0xff}, {0x14, 0x10},
++};
++
++static inline struct gc0308 *to_gc0308(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct gc0308, sd);
++}
++
++static int gc0308_write(struct gc0308 *s, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(v4l2_get_subdevdata(&s->sd), reg, val);
++}
++
++static int gc0308_read(struct gc0308 *s, u8 reg)
++{
++	struct i2c_client *client = v4l2_get_subdevdata(&s->sd);
++	u8 v = reg;
++	int ret;
++
++	/* address and data in two transfers with a stop between, like 3.0 */
++	ret = i2c_master_send(client, &v, 1);
++	if (ret == 1)
++		ret = i2c_master_recv(client, &v, 1);
++	return ret == 1 ? v : ret < 0 ? ret : -EIO;
++}
++
++static int gc0308_power_on(struct gc0308 *s)
++{
++	int ret = clk_prepare_enable(s->xclk);
++
++	if (ret)
++		return ret;
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(s->pwdn, 0);
++	usleep_range(10000, 20000);
++	if (s->reset) {
++		gpiod_set_value_cansleep(s->reset, 1);
++		usleep_range(10000, 20000);
++		gpiod_set_value_cansleep(s->reset, 0);
++	}
++	msleep(30);
++	s->on = true;
++	return 0;
++}
++
++static void gc0308_power_off(struct gc0308 *s)
++{
++	s->on = false;
++	gpiod_set_value_cansleep(s->pwdn, 1);
++	clk_disable_unprepare(s->xclk);
++}
++
++/*
++ * s->lock is held, register page 0 is selected. Bit 4 of MODE1 selects the
++ * order of the colour filter: without it the picture has a 2x2 grid and a pink
++ * tint. On the board MODE1 reads as 0 just after it was written, so write
++ * known values, never a value that was read back.
++ */
++static int gc0308_apply(struct gc0308 *s, u32 id)
++{
++	switch (id) {
++	case V4L2_CID_HFLIP:
++	case V4L2_CID_VFLIP:
++		return gc0308_write(s, REG_MODE1, MODE1_CFA |
++				    s->vflip->val << 1 | s->hflip->val);
++	case V4L2_CID_TEST_PATTERN:
++		return gc0308_write(s, REG_DEBUG2, s->pattern->val);
++	}
++	return -EINVAL;
++}
++
++/* A lost write changes the colours without any error: tell about it. */
++static void gc0308_check(struct gc0308 *s)
++{
++	static const u8 regs[][2] = {
++		{0x20, 0xff}, {0x21, 0xf8}, {0x22, 0x57},
++		{0x24, 0xa2}, {0x26, 0x06}, {0xaf, 0xff},
++	};
++	int i, v;
++
++	for (i = 0; i < ARRAY_SIZE(regs); i++) {
++		v = gc0308_read(s, regs[i][0]);
++		if (v != regs[i][1])
++			dev_warn(s->sd.dev, "register %02x is %02x, not %02x\n",
++				 regs[i][0], v, regs[i][1]);
++	}
++}
++
++static int gc0308_s_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct gc0308 *s = container_of(ctrl->handler, struct gc0308, hdl);
++
++	return s->on ? gc0308_apply(s, ctrl->id) : 0;	/* else at stream on */
++}
++
++static const struct v4l2_ctrl_ops gc0308_ctrl_ops = {
++	.s_ctrl = gc0308_s_ctrl,
++};
++
++static const char * const gc0308_patterns[] = {
++	"Disabled", "Test Image 1", "Test Image 2",
++};
++
++static int gc0308_start(struct gc0308 *s)
++{
++	int ret, i;
++
++	ret = gc0308_power_on(s);
++	if (ret)
++		return ret;
++	ret = gc0308_write(s, REG_PAGE, 0x80);
++	usleep_range(5000, 6000);
++	if (!ret)
++		ret = gc0308_write(s, REG_PAGE, 0x00);
++	for (i = 0; !ret && i < ARRAY_SIZE(gc0308_init_regs); i++)
++		ret = gc0308_write(s, gc0308_init_regs[i][0], gc0308_init_regs[i][1]);
++	if (!ret)
++		ret = gc0308_apply(s, V4L2_CID_HFLIP);
++	if (!ret)
++		ret = gc0308_apply(s, V4L2_CID_TEST_PATTERN);
++	if (ret) {
++		dev_err(s->sd.dev, "register setup failed: %d\n", ret);
++		gc0308_power_off(s);
++	} else {
++		gc0308_check(s);
++	}
++	return ret;
++}
++
++static int gc0308_s_stream(struct v4l2_subdev *sd, int enable)
++{
++	struct gc0308 *s = to_gc0308(sd);
++	int ret = 0;
++
++	mutex_lock(&s->lock);
++	if (enable && !s->on)
++		ret = gc0308_start(s);
++	else if (!enable && s->on)
++		gc0308_power_off(s);
++	mutex_unlock(&s->lock);
++	return ret;
++}
++
++static int gc0308_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *st,
++				 struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++	code->code = MEDIA_BUS_FMT_YUYV8_2X8;
++	return 0;
++}
++
++/* one mode only: get and set are the same */
++static int gc0308_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *st,
++		      struct v4l2_subdev_format *f)
++{
++	f->format = (struct v4l2_mbus_framefmt) {
++		.width = GC0308_WIDTH,
++		.height = GC0308_HEIGHT,
++		.code = MEDIA_BUS_FMT_YUYV8_2X8,
++		.field = V4L2_FIELD_NONE,
++		.colorspace = V4L2_COLORSPACE_SMPTE170M,
++		.ycbcr_enc = V4L2_YCBCR_ENC_601,
++		.quantization = V4L2_QUANTIZATION_FULL_RANGE,
++		.xfer_func = V4L2_XFER_FUNC_709,
++	};
++	return 0;
++}
++
++static const struct v4l2_subdev_video_ops gc0308_video_ops = {
++	.s_stream = gc0308_s_stream,
++};
++
++static const struct v4l2_subdev_pad_ops gc0308_pad_ops = {
++	.enum_mbus_code = gc0308_enum_mbus_code,
++	.get_fmt = gc0308_fmt,
++	.set_fmt = gc0308_fmt,
++};
++
++static const struct v4l2_subdev_ops gc0308_ops = {
++	.video = &gc0308_video_ops,
++	.pad = &gc0308_pad_ops,
++};
++
++static int gc0308_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct gc0308 *s;
++	int ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++
++	s->pwdn = devm_gpiod_get_optional(dev, "powerdown", GPIOD_OUT_HIGH);
++	if (IS_ERR(s->pwdn))
++		return dev_err_probe(dev, PTR_ERR(s->pwdn), "powerdown gpio\n");
++	s->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(s->reset))
++		return dev_err_probe(dev, PTR_ERR(s->reset), "reset gpio\n");
++	s->xclk = devm_clk_get(dev, NULL);
++	if (IS_ERR(s->xclk))
++		return dev_err_probe(dev, PTR_ERR(s->xclk), "clock\n");
++	ret = clk_set_rate(s->xclk, GC0308_XCLK);
++	if (ret || clk_get_rate(s->xclk) != GC0308_XCLK)
++		return dev_err_probe(dev, ret ?: -EINVAL, "cannot get 24 MHz\n");
++
++	mutex_init(&s->lock);
++	v4l2_i2c_subdev_init(&s->sd, client, &gc0308_ops);
++
++	ret = gc0308_power_on(s);
++	if (ret)
++		goto err_mutex;
++	ret = gc0308_read(s, REG_ID);
++	gc0308_power_off(s);
++	if (ret != GC0308_ID) {
++		dev_err(dev, "no GC0308: %d\n", ret);
++		ret = ret < 0 ? ret : -ENODEV;
++		goto err_mutex;
++	}
++
++	v4l2_ctrl_handler_init(&s->hdl, 3);
++	s->hdl.lock = &s->lock;
++	s->hflip = v4l2_ctrl_new_std(&s->hdl, &gc0308_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
++	s->vflip = v4l2_ctrl_new_std(&s->hdl, &gc0308_ctrl_ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
++	s->pattern = v4l2_ctrl_new_std_menu_items(&s->hdl, &gc0308_ctrl_ops,
++			V4L2_CID_TEST_PATTERN, ARRAY_SIZE(gc0308_patterns) - 1, 0, 0,
++			gc0308_patterns);
++	ret = s->hdl.error;
++	if (ret)
++		goto err_ctrl;
++	s->sd.ctrl_handler = &s->hdl;
++
++	ret = v4l2_async_register_subdev(&s->sd);
++	if (ret)
++		goto err_ctrl;
++	dev_info(dev, "GC0308 found, ID 0x%02x\n", GC0308_ID);
++	return 0;
++
++err_ctrl:
++	v4l2_ctrl_handler_free(&s->hdl);
++err_mutex:
++	mutex_destroy(&s->lock);
++	return ret;
++}
++
++static void gc0308_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gc0308 *s = to_gc0308(sd);
++
++	v4l2_async_unregister_subdev(sd);
++	gc0308_s_stream(sd, 0);
++	v4l2_ctrl_handler_free(&s->hdl);
++	mutex_destroy(&s->lock);
++}
++
++static const struct of_device_id gc0308_of_match[] = {
++	{ .compatible = "galaxycore,gc0308" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, gc0308_of_match);
++
++static struct i2c_driver gc0308_driver = {
++	.driver = {
++		.name = "gc0308",
++		.of_match_table = gc0308_of_match,
++	},
++	.probe_new = gc0308_probe,
++	.remove = gc0308_remove,
++};
++module_i2c_driver(gc0308_driver);
++
++MODULE_DESCRIPTION("GalaxyCore GC0308 camera sensor");
++MODULE_LICENSE("GPL");
+-- 
+2.43.0
+

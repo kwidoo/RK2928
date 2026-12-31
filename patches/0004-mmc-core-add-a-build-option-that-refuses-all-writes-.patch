@@ -1,0 +1,122 @@
+From 968ae22db3471cde1dfd3ce8ad32145db6ba5275 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 18:42:33 +0000
+Subject: [PATCH 4/5] mmc: core: add a build option that refuses all writes
+ (bring-up aid)
+
+---
+ drivers/mmc/core/Kconfig |  8 ++++++
+ drivers/mmc/core/core.c  | 55 ++++++++++++++++++++++++++++++++++++++++
+ drivers/mmc/core/sd.c    |  3 +++
+ 3 files changed, 66 insertions(+)
+
+diff --git a/drivers/mmc/core/Kconfig b/drivers/mmc/core/Kconfig
+index 6f25c34e4..7f9eb4912 100644
+--- a/drivers/mmc/core/Kconfig
++++ b/drivers/mmc/core/Kconfig
+@@ -89,3 +89,11 @@ config MMC_CRYPTO
+ 	  Enabling this makes it possible for the kernel to use the crypto
+ 	  capabilities of the MMC device (if present) to perform crypto
+ 	  operations on data being transferred to/from the device.
++
++config MMC_FORCE_READONLY
++	bool "Refuse every command that can change a card (bring-up aid)"
++	help
++	  Only commands needed to identify and read an SD card reach the host
++	  driver, all others fail with -EPERM. SD cards are reported as write
++	  protected. For the first tests of a new board with a card whose
++	  contents matter. If unsure, say N.
+diff --git a/drivers/mmc/core/core.c b/drivers/mmc/core/core.c
+index 2a234d24b..0d8264033 100644
+--- a/drivers/mmc/core/core.c
++++ b/drivers/mmc/core/core.c
+@@ -214,10 +214,62 @@ void mmc_request_done(struct mmc_host *host, struct mmc_request *mrq)
+ 
+ EXPORT_SYMBOL(mmc_request_done);
+ 
++/* CONFIG_MMC_FORCE_READONLY: a list of what is allowed, not of what is not */
++static bool mmc_cmd_is_harmless(struct mmc_host *host, struct mmc_command *cmd)
++{
++	if (!cmd)
++		return true;
++	if (cmd->data && (cmd->data->flags & MMC_DATA_WRITE))
++		goto refuse;
++
++	switch (cmd->opcode) {
++	case MMC_GO_IDLE_STATE:			/* 0 */
++	case MMC_ALL_SEND_CID:			/* 2 */
++	case SD_SEND_RELATIVE_ADDR:		/* 3 */
++	case SD_IO_SEND_OP_COND:		/* 5 */
++	case SD_SWITCH:				/* 6, also ACMD6 (bus width) */
++	case MMC_SELECT_CARD:			/* 7 */
++	case SD_SEND_IF_COND:			/* 8 */
++	case MMC_SEND_CSD:			/* 9 */
++	case MMC_SEND_CID:			/* 10 */
++	case MMC_STOP_TRANSMISSION:		/* 12 */
++	case MMC_SEND_STATUS:			/* 13, also ACMD13 */
++	case MMC_SET_BLOCKLEN:			/* 16 */
++	case MMC_READ_SINGLE_BLOCK:		/* 17 */
++	case MMC_READ_MULTIPLE_BLOCK:		/* 18 */
++	case SD_APP_SEND_NUM_WR_BLKS:		/* 22 */
++	case MMC_SET_BLOCK_COUNT:		/* 23 */
++	case SD_APP_OP_COND:			/* 41 */
++	case SD_APP_SEND_SCR:			/* 51 */
++	case SD_IO_RW_DIRECT:			/* 52, SDIO reset during the scan */
++	case MMC_APP_CMD:			/* 55 */
++		return true;
++	}
++refuse:
++	pr_warn("%s: CMD%u arg 0x%08x refused, read-only build\n",
++		mmc_hostname(host), cmd->opcode, cmd->arg);
++	return false;
++}
++
++static bool mmc_mrq_is_harmless(struct mmc_host *host, struct mmc_request *mrq)
++{
++	return !IS_ENABLED(CONFIG_MMC_FORCE_READONLY) ||
++	       (mmc_cmd_is_harmless(host, mrq->sbc) &&
++		mmc_cmd_is_harmless(host, mrq->cmd) &&
++		mmc_cmd_is_harmless(host, mrq->stop));
++}
++
+ static void __mmc_start_request(struct mmc_host *host, struct mmc_request *mrq)
+ {
+ 	int err;
+ 
++	/* the only way to host->ops->request(), retries included */
++	if (!mmc_mrq_is_harmless(host, mrq)) {
++		mrq->cmd->error = -EPERM;
++		mmc_request_done(host, mrq);
++		return;
++	}
++
+ 	/* Assumes host controller has been runtime resumed by mmc_claim_host */
+ 	err = mmc_retune(host);
+ 	if (err) {
+@@ -348,6 +400,9 @@ int mmc_start_request(struct mmc_host *host, struct mmc_request *mrq)
+ 
+ 	WARN_ON(!host->claimed);
+ 
++	if (!mmc_mrq_is_harmless(host, mrq))
++		return -EPERM;
++
+ 	err = mmc_mrq_prep(host, mrq);
+ 	if (err)
+ 		return err;
+diff --git a/drivers/mmc/core/sd.c b/drivers/mmc/core/sd.c
+index 17bcbaeec..af01bc618 100644
+--- a/drivers/mmc/core/sd.c
++++ b/drivers/mmc/core/sd.c
+@@ -925,6 +925,9 @@ static int mmc_sd_get_ro(struct mmc_host *host)
+ {
+ 	int ro;
+ 
++	if (IS_ENABLED(CONFIG_MMC_FORCE_READONLY))
++		return 1;
++
+ 	/*
+ 	 * Some systems don't feature a write-protect pin and don't need one.
+ 	 * E.g. because they only have micro-SD card slot. For those systems
+-- 
+2.43.0
+

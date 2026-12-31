@@ -1,0 +1,274 @@
+From 2884149c6239a12577507f176fc318db477146ef Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Wed, 30 Dec 2026 16:23:54 +0000
+Subject: [PATCH 1/2] ARM: dts: rockchip: add RK2928 and GoClever R104 stage 0
+
+---
+ arch/arm/boot/dts/Makefile                 |   1 +
+ arch/arm/boot/dts/rk2928-goclever-r104.dts |  33 +++++++
+ arch/arm/boot/dts/rk2928.dtsi              | 103 +++++++++++++++++++++
+ arch/arm/configs/rk2928_r104_stage0.config |  90 ++++++++++++++++++
+ 4 files changed, 227 insertions(+)
+ create mode 100644 arch/arm/boot/dts/rk2928-goclever-r104.dts
+ create mode 100644 arch/arm/boot/dts/rk2928.dtsi
+ create mode 100644 arch/arm/configs/rk2928_r104_stage0.config
+
+diff --git a/arch/arm/boot/dts/Makefile b/arch/arm/boot/dts/Makefile
+index df6d905ee..6973fd8b8 100644
+--- a/arch/arm/boot/dts/Makefile
++++ b/arch/arm/boot/dts/Makefile
+@@ -1122,6 +1122,7 @@ dtb-$(CONFIG_ARCH_RENESAS) += \
+ 	r9a06g032-rzn1d400-db.dtb \
+ 	sh73a0-kzm9g.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += \
++	rk2928-goclever-r104.dtb \
+ 	rv1108-elgin-r1.dtb \
+ 	rv1108-evb.dtb \
+ 	rk3036-evb.dtb \
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+new file mode 100644
+index 000000000..0b221cb68
+--- /dev/null
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * GoClever R104 (MIDC410, RK2928, 1 GiB DDR3), first boot test only:
++ * serial console and an initramfs in RAM. No storage, USB, GPIO or regulator.
++ */
++
++/dts-v1/;
++#include "rk2928.dtsi"
++
++/ {
++	model = "GoClever R104";
++	compatible = "goclever,r104", "rockchip,rk2928";
++
++	chosen {
++		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 keep_bootcon ignore_loglevel rdinit=/init";
++		stdout-path = "serial2:115200n8";
++	};
++
++	/* The loader passes no ATAG_MEM; size is from the DDR init log. */
++	memory@60000000 {
++		device_type = "memory";
++		reg = <0x60000000 0x40000000>;
++	};
++};
++
++/*
++ * No pinctrl here on purpose. The loader routes the UART through
++ * GRF 0x200080d0 bits 3:0, the SDK names GPIO2_C6/C7 instead. The pad is not
++ * confirmed, so the setting left by the loader must not be changed.
++ */
++&uart2 {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/rk2928.dtsi b/arch/arm/boot/dts/rk2928.dtsi
+new file mode 100644
+index 000000000..fb2da2bf4
+--- /dev/null
++++ b/arch/arm/boot/dts/rk2928.dtsi
+@@ -0,0 +1,103 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Rockchip RK2928: minimal description for the first boot test.
++ *
++ * Every address and interrupt comes from arch/arm/mach-rk2928/include/mach
++ * (io.h, irqs.h) of the Rockchip 3.0 tree. Those headers give absolute
++ * GIC numbers; here SPI = n - 32 and PPI = n - 16. See resource-map.md for
++ * the evidence behind each line.
++ *
++ * No clock controller is described: mainline has no RK2928 CRU driver. The
++ * consumers below rely on the 24 MHz oscillator selection and open gates left
++ * by the boot loader. Do not enable any other device before a CRU driver
++ * exists.
++ *
++ * Left out on purpose (a node with status = "disabled" does not help here,
++ * these are looked up without checking it, or are unsafe):
++ *  - cache-controller@10138000 (PL310): the loader switches it off before the
++ *    jump; l2x0_of_init() ignores "status".
++ *  - global-timer@1013c200, local-timer@1013c600: clocked from the CPU PLL,
++ *    whose rate is unknown without a CRU driver.
++ *  - nand-controller@10500000: a raw NAND scan can write a bad block table.
++ */
++
++#include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/interrupt-controller/arm-gic.h>
++
++/ {
++	#address-cells = <1>;
++	#size-cells = <1>;
++	compatible = "rockchip,rk2928";
++	interrupt-parent = <&gic>;
++
++	aliases {
++		serial2 = &uart2;
++	};
++
++	cpus {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		cpu@0 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a9";
++			reg = <0>;
++		};
++	};
++
++	xin24m: oscillator {
++		compatible = "fixed-clock";
++		clock-frequency = <24000000>;
++		clock-output-names = "xin24m";
++		#clock-cells = <0>;
++	};
++
++	gic: interrupt-controller@1013d000 {
++		compatible = "arm,cortex-a9-gic";
++		interrupt-controller;
++		#interrupt-cells = <3>;
++		#address-cells = <0>;
++		reg = <0x1013d000 0x1000>,
++		      <0x1013c100 0x0100>;
++	};
++
++	/* SD slot. Needs CRU, pinctrl and a card supply: stays disabled. */
++	sdmmc: mmc@10214000 {
++		compatible = "rockchip,rk2928-dw-mshc";
++		reg = <0x10214000 0x4000>;
++		interrupts = <GIC_SPI 14 IRQ_TYPE_LEVEL_HIGH>;
++		fifo-depth = <256>;
++		status = "disabled";
++	};
++
++	/*
++	 * dw_apb_timer_of.c takes the first node as clockevent and the second
++	 * one as clocksource, the same split as in mach-rk2928/timer.c.
++	 */
++	timer0: timer@20044000 {
++		compatible = "snps,dw-apb-timer";
++		reg = <0x20044000 0x2000>;
++		interrupts = <GIC_SPI 28 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&xin24m>;
++		clock-names = "timer";
++	};
++
++	timer1: timer@20046000 {
++		compatible = "snps,dw-apb-timer";
++		reg = <0x20046000 0x2000>;
++		interrupts = <GIC_SPI 29 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&xin24m>;
++		clock-names = "timer";
++	};
++
++	uart2: serial@20068000 {
++		compatible = "snps,dw-apb-uart";
++		reg = <0x20068000 0x400>;
++		interrupts = <GIC_SPI 22 IRQ_TYPE_LEVEL_HIGH>;
++		reg-shift = <2>;
++		reg-io-width = <4>;
++		clocks = <&xin24m>;
++		clock-names = "baudclk";
++		status = "disabled";
++	};
++};
+diff --git a/arch/arm/configs/rk2928_r104_stage0.config b/arch/arm/configs/rk2928_r104_stage0.config
+new file mode 100644
+index 000000000..2fa100f4c
+--- /dev/null
++++ b/arch/arm/configs/rk2928_r104_stage0.config
+@@ -0,0 +1,90 @@
++# RK2928 / GoClever R104, stage 0: UART console and initramfs in RAM only.
++# Used as: make KCONFIG_ALLCONFIG=<this file> allnoconfig
++CONFIG_MMU=y
++CONFIG_ARCH_MULTIPLATFORM=y
++CONFIG_ARCH_MULTI_V7=y
++# CONFIG_ARCH_MULTI_V6 is not set
++CONFIG_ARCH_ROCKCHIP=y
++# CONFIG_SMP is not set
++CONFIG_VMSPLIT_3G=y
++CONFIG_AEABI=y
++CONFIG_ARM_THUMB=y
++CONFIG_VFP=y
++CONFIG_VFPv3=y
++CONFIG_NEON=y
++CONFIG_HZ_100=y
++CONFIG_HIGH_RES_TIMERS=y
++CONFIG_ARM_ERRATA_754322=y
++CONFIG_ARM_ERRATA_775420=y
++CONFIG_LOCALVERSION="-r104-stage0"
++# CONFIG_LOCALVERSION_AUTO is not set
++
++# Image format: raw zImage with the DTB appended, load address 0x60408000.
++CONFIG_AUTO_ZRELADDR=y
++CONFIG_USE_OF=y
++CONFIG_ARM_APPENDED_DTB=y
++# The loader passes ATAG_CORE and ATAG_CMDLINE only. Ignore both, so that the
++# root= and initrd= of a stray parameter file cannot reach this kernel.
++# CONFIG_ARM_ATAG_DTB_COMPAT is not set
++# CONFIG_ATAGS is not set
++CONFIG_KERNEL_GZIP=y
++CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
++
++# First message: UART2 at 0x20068000 (the SDK calls the same address RK29 UART2)
++CONFIG_EXPERT=y
++CONFIG_PRINTK=y
++CONFIG_PRINTK_TIME=y
++CONFIG_BUG=y
++CONFIG_KALLSYMS=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_DEBUG_LL=y
++CONFIG_DEBUG_RK29_UART2=y
++CONFIG_DEBUG_UART_8250_WORD=y
++CONFIG_EARLY_PRINTK=y
++CONFIG_PANIC_TIMEOUT=0
++
++CONFIG_TTY=y
++CONFIG_SERIAL_8250=y
++# CONFIG_SERIAL_8250_DEPRECATED_OPTIONS is not set
++CONFIG_SERIAL_8250_CONSOLE=y
++CONFIG_SERIAL_8250_NR_UARTS=3
++CONFIG_SERIAL_8250_RUNTIME_UARTS=3
++CONFIG_SERIAL_8250_DW=y
++CONFIG_SERIAL_OF_PLATFORM=y
++
++# Userspace from RAM
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_INITRAMFS_SOURCE=""
++CONFIG_RD_GZIP=y
++CONFIG_BINFMT_ELF=y
++CONFIG_BINFMT_SCRIPT=y
++CONFIG_DEVTMPFS=y
++CONFIG_PROC_FS=y
++CONFIG_PROC_SYSCTL=y
++CONFIG_SYSFS=y
++CONFIG_SHMEM=y
++CONFIG_TMPFS=y
++CONFIG_FUTEX=y
++CONFIG_EPOLL=y
++CONFIG_SIGNALFD=y
++CONFIG_POSIX_TIMERS=y
++# busybox armhf still uses the 32-bit time system calls (sleep, nanosleep)
++CONFIG_COMPAT_32BIT_TIME=y
++CONFIG_MULTIUSER=y
++CONFIG_SYSFS_SYSCALL=y
++
++# No path to NAND, SD or USB. Without BLOCK no disk can exist at all.
++# CONFIG_BLOCK is not set
++# CONFIG_MTD is not set
++# CONFIG_MTD_RAW_NAND is not set
++# CONFIG_MTD_NAND_ROCKCHIP is not set
++# CONFIG_MMC is not set
++# CONFIG_USB_SUPPORT is not set
++# CONFIG_NET is not set
++# CONFIG_MODULES is not set
++# CONFIG_DEVMEM is not set
++# CONFIG_I2C is not set
++# CONFIG_SPI is not set
++# CONFIG_WATCHDOG is not set
++# CONFIG_CPU_FREQ is not set
++# CONFIG_SUSPEND is not set
+-- 
+2.43.0
+

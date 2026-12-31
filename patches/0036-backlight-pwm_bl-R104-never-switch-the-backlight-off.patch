@@ -1,0 +1,78 @@
+From b8b70933f03eea9a152a71a6722c29897143b016 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 16:45:13 +0000
+Subject: [PATCH] backlight: pwm_bl: R104: never switch the backlight off
+
+On a GoClever R104 without a working battery the tablet has died three
+times at the moment the backlight was switched off. In the last run it was
+at the lowest level for a second before, so the brightness step is not what
+matters. The electrical cause is not known.
+
+With goclever,keep-on brightness 0 means the lowest level, and the shutdown
+leaves the backlight as it is. Not for mainline.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts |  2 ++
+ drivers/video/backlight/pwm_bl.c           | 11 +++++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index 0f003b401..22bddbf18 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -37,6 +37,8 @@ backlight {
+ 		post-pwm-on-delay-ms = <30>;
+ 		/* duty 0 is full brightness here: let the converter stop before the PWM does */
+ 		pwm-off-delay-ms = <100>;
++		/* without a working battery the tablet died when this was switched off */
++		goclever,keep-on;
+ 	};
+ 
+ 	/* reports only, the PMIC charges on its own */
+diff --git a/drivers/video/backlight/pwm_bl.c b/drivers/video/backlight/pwm_bl.c
+index c0523a026..466666365 100644
+--- a/drivers/video/backlight/pwm_bl.c
++++ b/drivers/video/backlight/pwm_bl.c
+@@ -25,6 +25,7 @@ struct pwm_bl_data {
+ 	unsigned int		lth_brightness;
+ 	unsigned int		*levels;
+ 	bool			enabled;
++	bool			keep_on;
+ 	struct regulator	*power_supply;
+ 	struct gpio_desc	*enable_gpio;
+ 	unsigned int		scale;
+@@ -114,6 +115,10 @@ static int pwm_backlight_update_status(struct backlight_device *bl)
+ 	if (pb->notify)
+ 		brightness = pb->notify(pb->dev, brightness);
+ 
++	/* The board must not switch the converter off: the lowest level instead */
++	if (!brightness && pb->keep_on && pb->enabled)
++		brightness = 1;
++
+ 	if (brightness > 0) {
+ 		pwm_get_state(pb->pwm, &state);
+ 		state.duty_cycle = compute_duty_cycle(pb, brightness);
+@@ -489,6 +494,7 @@ static int pwm_backlight_probe(struct platform_device *pdev)
+ 	pb->exit = data->exit;
+ 	pb->dev = &pdev->dev;
+ 	pb->enabled = false;
++	pb->keep_on = device_property_read_bool(&pdev->dev, "goclever,keep-on");
+ 	pb->post_pwm_on_delay = data->post_pwm_on_delay;
+ 	pb->pwm_off_delay = data->pwm_off_delay;
+ 
+@@ -650,6 +656,11 @@ static void pwm_backlight_shutdown(struct platform_device *pdev)
+ 	struct backlight_device *bl = platform_get_drvdata(pdev);
+ 	struct pwm_bl_data *pb = bl_get_data(bl);
+ 
++	if (pb->keep_on) {
++		dev_info(&pdev->dev, "left on\n");
++		return;
++	}
++
+ 	pwm_backlight_power_off(pb);
+ }
+ 
+-- 
+2.43.0
+

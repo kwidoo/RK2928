@@ -1,0 +1,695 @@
+From e2d13bbeae48d4221c97f6ca124aeb3b2c7ca9f7 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 12:05:41 +0000
+Subject: [PATCH 31/34] media: rockchip: add a driver for the RK2928 camera
+ interface
+
+One frame mode, NV12/NV21/NV16/NV61, 640x480. The register sequence is that of the factory 3.0 kernel.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/media/platform/rockchip/Kconfig      |   9 +
+ drivers/media/platform/rockchip/Makefile     |   1 +
+ drivers/media/platform/rockchip/rk2928-cif.c | 642 +++++++++++++++++++
+ 3 files changed, 652 insertions(+)
+ create mode 100644 drivers/media/platform/rockchip/rk2928-cif.c
+
+diff --git a/drivers/media/platform/rockchip/Kconfig b/drivers/media/platform/rockchip/Kconfig
+index b41d3960c..40c283970 100644
+--- a/drivers/media/platform/rockchip/Kconfig
++++ b/drivers/media/platform/rockchip/Kconfig
+@@ -2,5 +2,14 @@
+ 
+ comment "Rockchip media platform drivers"
+ 
++config VIDEO_RK2928_CIF
++	bool "Rockchip RK2928 camera interface"
++	depends on V4L_PLATFORM_DRIVERS && VIDEO_DEV && OF
++	depends on ARCH_ROCKCHIP || COMPILE_TEST
++	select VIDEOBUF2_DMA_CONTIG
++	select V4L2_FWNODE
++	help
++	  Parallel camera input of the RK2928.
++
+ source "drivers/media/platform/rockchip/rga/Kconfig"
+ source "drivers/media/platform/rockchip/rkisp1/Kconfig"
+diff --git a/drivers/media/platform/rockchip/Makefile b/drivers/media/platform/rockchip/Makefile
+index 4f782b876..0467a936d 100644
+--- a/drivers/media/platform/rockchip/Makefile
++++ b/drivers/media/platform/rockchip/Makefile
+@@ -1,3 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_VIDEO_RK2928_CIF) += rk2928-cif.o
+ obj-y += rga/
+ obj-y += rkisp1/
+diff --git a/drivers/media/platform/rockchip/rk2928-cif.c b/drivers/media/platform/rockchip/rk2928-cif.c
+new file mode 100644
+index 000000000..6bfba16f7
+--- /dev/null
++++ b/drivers/media/platform/rockchip/rk2928-cif.c
+@@ -0,0 +1,642 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Camera interface (CIF) of the Rockchip RK2928: 8 bit parallel YUV 4:2:2 in,
++ * NV12/NV21/NV16/NV61 out by its own DMA.
++ *
++ * Register use follows rk30_camera_oneframe.c of the Rockchip 3.0 kernel and
++ * the factory kernel of the GoClever R104 (rk_camera_setup_format 0xc0939b98,
++ * rk_camera_irq 0xc093c740): one frame mode, the frame address is set again
++ * after every frame.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of_graph.h>
++#include <linux/platform_device.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-common.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-event.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-ioctl.h>
++#include <media/videobuf2-dma-contig.h>
++
++#define CIF_CTRL		0x00
++#define  CTRL_CAPTURE		BIT(0)
++#define  CTRL_AXI_BURST_16	(0xf << 12)	/* mode bits 2:1 = 0: one frame */
++#define CIF_INTEN		0x04
++#define CIF_INTSTAT		0x08
++#define  INT_FRAME_END		BIT(0)		/* the frame is in memory */
++#define  INT_INPUT_END		BIT(9)		/* the sensor has sent its last line */
++#define CIF_FOR			0x0c
++#define  FOR_VSYNC_HIGH		BIT(0)
++#define  FOR_HSYNC_LOW		BIT(1)
++#define  FOR_ORDER(n)		((n) << 5)	/* 0 UYVY, 1 YVYU, 2 VYUY, 3 YUYV */
++#define  FOR_OUT_420		BIT(16)
++#define  FOR_OUT_VU		BIT(19)
++#define CIF_FRM0_ADDR_Y		0x14
++#define CIF_FRM0_ADDR_UV	0x18
++#define CIF_FRM1_ADDR_Y		0x1c
++#define CIF_FRM1_ADDR_UV	0x20
++#define CIF_VIR_LINE_WIDTH	0x24
++#define CIF_SET_SIZE		0x28
++#define CIF_CROP		0x44
++#define CIF_SCL_CTRL		0x48
++#define  SCL_YUV_BYPASS		BIT(4)
++#define CIF_FRAME_STATUS	0x60
++#define  STAT_FRM0_READY	BIT(0)
++#define  STAT_FRM0_FREE		BIT(1)		/* value written by 3.0 to go on */
++#define CIF_LAST_LINE		0x68
++#define CIF_LAST_PIX		0x6c
++
++/* 3.0 throws away the first frames as well: exposure is not settled */
++#define CIF_SKIP_FRAMES		3
++
++struct cif_fmt {
++	u32 fourcc;
++	u32 bits;		/* CIF_FOR */
++	unsigned int size2;	/* bytes for two pixels */
++};
++
++static const struct cif_fmt cif_fmts[] = {
++	{ V4L2_PIX_FMT_NV12, FOR_OUT_420, 3 },
++	{ V4L2_PIX_FMT_NV21, FOR_OUT_420 | FOR_OUT_VU, 3 },
++	{ V4L2_PIX_FMT_NV16, 0, 4 },
++	{ V4L2_PIX_FMT_NV61, FOR_OUT_VU, 4 },
++};
++
++struct cif_buf {
++	struct vb2_v4l2_buffer vb;
++	struct list_head list;
++};
++
++struct cif {
++	struct device *dev;
++	void __iomem *base;
++	struct clk_bulk_data clks[3];
++	struct v4l2_device v4l2_dev;
++	struct video_device vdev;
++	struct v4l2_async_notifier nf;
++	struct v4l2_subdev *sensor;
++	struct vb2_queue q;
++	struct mutex lock;		/* ioctls and queue */
++	spinlock_t slock;		/* list, active, counters */
++	struct list_head bufs;
++	struct cif_buf *active;
++	u32 bus_flags;
++	const struct cif_fmt *fmt;
++	struct v4l2_pix_format pix;
++	unsigned int frames, sequence, dropped;
++	int irq;
++};
++
++static void cif_w(struct cif *c, u32 reg, u32 val)
++{
++	writel(val, c->base + reg);
++}
++
++static u32 cif_r(struct cif *c, u32 reg)
++{
++	return readl(c->base + reg);
++}
++
++/* c->slock is held */
++static void cif_arm(struct cif *c)
++{
++	dma_addr_t y = vb2_dma_contig_plane_dma_addr(&c->active->vb.vb2_buf, 0);
++	dma_addr_t uv = y + c->pix.bytesperline * c->pix.height;
++
++	cif_w(c, CIF_FRM0_ADDR_Y, y);
++	cif_w(c, CIF_FRM0_ADDR_UV, uv);
++	cif_w(c, CIF_FRM1_ADDR_Y, y);
++	cif_w(c, CIF_FRM1_ADDR_UV, uv);
++	cif_w(c, CIF_FRAME_STATUS, STAT_FRM0_FREE);
++}
++
++static void cif_frame_done(struct cif *c)
++{
++	struct cif_buf *b = c->active;
++
++	c->frames++;
++	if (c->frames <= CIF_SKIP_FRAMES) {
++		cif_arm(c);
++		return;
++	}
++	/* Without a free buffer the current one is filled again. */
++	if (list_empty(&c->bufs)) {
++		c->dropped++;
++		c->sequence++;
++		cif_arm(c);
++		return;
++	}
++	c->active = list_first_entry(&c->bufs, struct cif_buf, list);
++	list_del(&c->active->list);
++	cif_arm(c);
++
++	b->vb.vb2_buf.timestamp = ktime_get_ns();
++	b->vb.sequence = c->sequence++;
++	b->vb.field = V4L2_FIELD_NONE;
++	vb2_buffer_done(&b->vb.vb2_buf, VB2_BUF_STATE_DONE);
++}
++
++static irqreturn_t cif_irq(int irq, void *data)
++{
++	struct cif *c = data;
++	u32 stat, ctrl;
++
++	spin_lock(&c->slock);
++	stat = cif_r(c, CIF_INTSTAT);
++	if (!stat) {
++		spin_unlock(&c->slock);
++		return IRQ_NONE;
++	}
++	if (!c->active) {
++		cif_w(c, CIF_INTSTAT, ~0);
++		goto out;
++	}
++	ctrl = cif_r(c, CIF_CTRL);
++	if (stat & INT_INPUT_END) {
++		/* do not start the next frame before the addresses are set */
++		cif_w(c, CIF_INTSTAT, INT_INPUT_END);
++		if (ctrl & CTRL_CAPTURE)
++			cif_w(c, CIF_CTRL, ctrl & ~CTRL_CAPTURE);
++	}
++	if (stat & INT_FRAME_END) {
++		cif_w(c, CIF_INTSTAT, INT_FRAME_END);
++		if (cif_r(c, CIF_FRAME_STATUS) & STAT_FRM0_READY)
++			cif_frame_done(c);
++		cif_w(c, CIF_CTRL, CTRL_AXI_BURST_16 | CTRL_CAPTURE);
++	}
++	stat &= ~(INT_INPUT_END | INT_FRAME_END);
++	if (stat)
++		cif_w(c, CIF_INTSTAT, stat);
++out:
++	spin_unlock(&c->slock);
++	return IRQ_HANDLED;
++}
++
++/* vb2 */
++
++static int cif_queue_setup(struct vb2_queue *q, unsigned int *nbufs,
++			   unsigned int *nplanes, unsigned int sizes[],
++			   struct device *alloc_devs[])
++{
++	struct cif *c = vb2_get_drv_priv(q);
++
++	if (*nplanes)
++		return sizes[0] < c->pix.sizeimage ? -EINVAL : 0;
++	*nplanes = 1;
++	sizes[0] = c->pix.sizeimage;
++	return 0;
++}
++
++static int cif_buf_prepare(struct vb2_buffer *vb)
++{
++	struct cif *c = vb2_get_drv_priv(vb->vb2_queue);
++
++	if (vb2_plane_size(vb, 0) < c->pix.sizeimage)
++		return -EINVAL;
++	vb2_set_plane_payload(vb, 0, c->pix.sizeimage);
++	return 0;
++}
++
++static void cif_buf_queue(struct vb2_buffer *vb)
++{
++	struct cif *c = vb2_get_drv_priv(vb->vb2_queue);
++	struct cif_buf *b = container_of(to_vb2_v4l2_buffer(vb), struct cif_buf, vb);
++	unsigned long fl;
++
++	spin_lock_irqsave(&c->slock, fl);
++	list_add_tail(&b->list, &c->bufs);
++	spin_unlock_irqrestore(&c->slock, fl);
++}
++
++static void cif_return_all(struct cif *c, enum vb2_buffer_state state)
++{
++	struct cif_buf *b, *n;
++	unsigned long fl;
++
++	spin_lock_irqsave(&c->slock, fl);
++	if (c->active)
++		vb2_buffer_done(&c->active->vb.vb2_buf, state);
++	c->active = NULL;
++	list_for_each_entry_safe(b, n, &c->bufs, list) {
++		list_del(&b->list);
++		vb2_buffer_done(&b->vb.vb2_buf, state);
++	}
++	spin_unlock_irqrestore(&c->slock, fl);
++}
++
++static int cif_start_streaming(struct vb2_queue *q, unsigned int count)
++{
++	struct cif *c = vb2_get_drv_priv(q);
++	unsigned long fl;
++	u32 v;
++	int ret;
++
++	ret = clk_bulk_prepare_enable(ARRAY_SIZE(c->clks), c->clks);
++	if (ret)
++		goto err_bufs;
++
++	/*
++	 * 3.0 keeps the other bits of CIF_FOR. Its start value 0 means a YUV
++	 * 4:2:2 progressive input, so write the whole register.
++	 */
++	v = FOR_ORDER(3) | c->fmt->bits;
++	if (c->bus_flags & V4L2_MBUS_VSYNC_ACTIVE_HIGH)
++		v |= FOR_VSYNC_HIGH;
++	if (c->bus_flags & V4L2_MBUS_HSYNC_ACTIVE_LOW)
++		v |= FOR_HSYNC_LOW;
++
++	cif_w(c, CIF_CTRL, CTRL_AXI_BURST_16);
++	cif_w(c, CIF_INTEN, INT_FRAME_END | INT_INPUT_END);
++	cif_w(c, CIF_FOR, v);
++	cif_w(c, CIF_INTSTAT, ~0);
++	cif_w(c, CIF_CROP, 0);
++	cif_w(c, CIF_SET_SIZE, c->pix.height << 16 | c->pix.width);
++	cif_w(c, CIF_VIR_LINE_WIDTH, c->pix.bytesperline);
++	cif_w(c, CIF_FRAME_STATUS, 3);
++	cif_w(c, CIF_SCL_CTRL, SCL_YUV_BYPASS);
++
++	spin_lock_irqsave(&c->slock, fl);
++	c->frames = 0;
++	c->sequence = 0;
++	c->dropped = 0;
++	c->active = list_first_entry(&c->bufs, struct cif_buf, list);
++	list_del(&c->active->list);
++	cif_arm(c);
++	spin_unlock_irqrestore(&c->slock, fl);
++
++	ret = v4l2_subdev_call(c->sensor, video, s_stream, 1);
++	if (ret)
++		goto err_hw;
++
++	spin_lock_irqsave(&c->slock, fl);
++	cif_w(c, CIF_CTRL, CTRL_AXI_BURST_16 | CTRL_CAPTURE);
++	spin_unlock_irqrestore(&c->slock, fl);
++	return 0;
++
++err_hw:
++	cif_w(c, CIF_INTEN, 0);
++	clk_bulk_disable_unprepare(ARRAY_SIZE(c->clks), c->clks);
++err_bufs:
++	cif_return_all(c, VB2_BUF_STATE_QUEUED);
++	return ret;
++}
++
++static void cif_stop_streaming(struct vb2_queue *q)
++{
++	struct cif *c = vb2_get_drv_priv(q);
++	unsigned long fl;
++
++	/* A clear picture of the hardware if no frame has ever come */
++	if (!c->frames)
++		dev_warn(c->dev, "no frame: CTRL %x INTEN %x INTSTAT %x FOR %x SIZE %x STATUS %x LAST_LINE %x LAST_PIX %x\n",
++			 cif_r(c, CIF_CTRL), cif_r(c, CIF_INTEN),
++			 cif_r(c, CIF_INTSTAT), cif_r(c, CIF_FOR),
++			 cif_r(c, CIF_SET_SIZE), cif_r(c, CIF_FRAME_STATUS),
++			 cif_r(c, CIF_LAST_LINE), cif_r(c, CIF_LAST_PIX));
++
++	spin_lock_irqsave(&c->slock, fl);
++	cif_w(c, CIF_CTRL, CTRL_AXI_BURST_16);
++	cif_w(c, CIF_INTEN, 0);
++	spin_unlock_irqrestore(&c->slock, fl);
++
++	/*
++	 * A frame that has begun is still written to memory. Let it end (the
++	 * sensor needs up to 250 ms per frame in the dark) before the buffers go.
++	 */
++	msleep(300);
++	v4l2_subdev_call(c->sensor, video, s_stream, 0);
++	cif_w(c, CIF_INTSTAT, ~0);
++	synchronize_irq(c->irq);
++	cif_return_all(c, VB2_BUF_STATE_ERROR);
++	clk_bulk_disable_unprepare(ARRAY_SIZE(c->clks), c->clks);
++	dev_dbg(c->dev, "%u frames, %u dropped\n", c->frames, c->dropped);
++}
++
++static const struct vb2_ops cif_vb2_ops = {
++	.queue_setup = cif_queue_setup,
++	.buf_prepare = cif_buf_prepare,
++	.buf_queue = cif_buf_queue,
++	.start_streaming = cif_start_streaming,
++	.stop_streaming = cif_stop_streaming,
++	.wait_prepare = vb2_ops_wait_prepare,
++	.wait_finish = vb2_ops_wait_finish,
++};
++
++/* ioctls */
++
++static int cif_querycap(struct file *file, void *priv, struct v4l2_capability *cap)
++{
++	strscpy(cap->driver, "rk2928-cif", sizeof(cap->driver));
++	strscpy(cap->card, "RK2928 camera", sizeof(cap->card));
++	return 0;
++}
++
++static int cif_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
++{
++	if (f->index >= ARRAY_SIZE(cif_fmts))
++		return -EINVAL;
++	f->pixelformat = cif_fmts[f->index].fourcc;
++	return 0;
++}
++
++static const struct cif_fmt *cif_try(struct cif *c, struct v4l2_pix_format *p)
++{
++	struct v4l2_subdev_format sf = {
++		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
++		.format.code = MEDIA_BUS_FMT_YUYV8_2X8,
++	};
++	const struct cif_fmt *f = &cif_fmts[0];
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(cif_fmts); i++)
++		if (cif_fmts[i].fourcc == p->pixelformat)
++			f = &cif_fmts[i];
++
++	v4l2_subdev_call(c->sensor, pad, get_fmt, NULL, &sf);
++	v4l2_fill_pix_format(p, &sf.format);
++	p->pixelformat = f->fourcc;
++	p->bytesperline = p->width;
++	p->sizeimage = p->width * p->height * f->size2 / 2;
++	return f;
++}
++
++static int cif_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
++{
++	struct cif *c = video_drvdata(file);
++
++	f->fmt.pix = c->pix;
++	return 0;
++}
++
++static int cif_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
++{
++	cif_try(video_drvdata(file), &f->fmt.pix);
++	return 0;
++}
++
++static int cif_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
++{
++	struct cif *c = video_drvdata(file);
++
++	if (vb2_is_busy(&c->q))
++		return -EBUSY;
++	c->fmt = cif_try(c, &f->fmt.pix);
++	c->pix = f->fmt.pix;
++	return 0;
++}
++
++static int cif_enum_framesizes(struct file *file, void *priv, struct v4l2_frmsizeenum *s)
++{
++	struct cif *c = video_drvdata(file);
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(cif_fmts); i++)
++		if (cif_fmts[i].fourcc == s->pixel_format)
++			break;
++	if (s->index || i == ARRAY_SIZE(cif_fmts))
++		return -EINVAL;
++	s->type = V4L2_FRMSIZE_TYPE_DISCRETE;
++	s->discrete.width = c->pix.width;
++	s->discrete.height = c->pix.height;
++	return 0;
++}
++
++static int cif_enum_input(struct file *file, void *priv, struct v4l2_input *i)
++{
++	if (i->index)
++		return -EINVAL;
++	i->type = V4L2_INPUT_TYPE_CAMERA;
++	strscpy(i->name, "Camera", sizeof(i->name));
++	return 0;
++}
++
++static int cif_g_input(struct file *file, void *priv, unsigned int *i)
++{
++	*i = 0;
++	return 0;
++}
++
++static int cif_s_input(struct file *file, void *priv, unsigned int i)
++{
++	return i ? -EINVAL : 0;
++}
++
++static const struct v4l2_ioctl_ops cif_ioctl_ops = {
++	.vidioc_querycap = cif_querycap,
++	.vidioc_enum_fmt_vid_cap = cif_enum_fmt,
++	.vidioc_g_fmt_vid_cap = cif_g_fmt,
++	.vidioc_try_fmt_vid_cap = cif_try_fmt,
++	.vidioc_s_fmt_vid_cap = cif_s_fmt,
++	.vidioc_enum_framesizes = cif_enum_framesizes,
++	.vidioc_enum_input = cif_enum_input,
++	.vidioc_g_input = cif_g_input,
++	.vidioc_s_input = cif_s_input,
++	.vidioc_reqbufs = vb2_ioctl_reqbufs,
++	.vidioc_create_bufs = vb2_ioctl_create_bufs,
++	.vidioc_prepare_buf = vb2_ioctl_prepare_buf,
++	.vidioc_querybuf = vb2_ioctl_querybuf,
++	.vidioc_qbuf = vb2_ioctl_qbuf,
++	.vidioc_dqbuf = vb2_ioctl_dqbuf,
++	.vidioc_expbuf = vb2_ioctl_expbuf,
++	.vidioc_streamon = vb2_ioctl_streamon,
++	.vidioc_streamoff = vb2_ioctl_streamoff,
++	.vidioc_subscribe_event = v4l2_ctrl_subscribe_event,
++	.vidioc_unsubscribe_event = v4l2_event_unsubscribe,
++};
++
++static const struct v4l2_file_operations cif_fops = {
++	.owner = THIS_MODULE,
++	.open = v4l2_fh_open,
++	.release = vb2_fop_release,
++	.unlocked_ioctl = video_ioctl2,
++	.mmap = vb2_fop_mmap,
++	.poll = vb2_fop_poll,
++	.read = vb2_fop_read,
++};
++
++/* sensor */
++
++static int cif_bound(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
++		     struct v4l2_async_subdev *asd)
++{
++	container_of(nf, struct cif, nf)->sensor = sd;
++	return 0;
++}
++
++static int cif_complete(struct v4l2_async_notifier *nf)
++{
++	struct cif *c = container_of(nf, struct cif, nf);
++	int ret;
++
++	c->pix.pixelformat = V4L2_PIX_FMT_NV12;
++	c->fmt = cif_try(c, &c->pix);
++	/* the controls of the sensor are those of the video device */
++	c->v4l2_dev.ctrl_handler = c->sensor->ctrl_handler;
++	c->vdev.ctrl_handler = c->sensor->ctrl_handler;
++	ret = video_register_device(&c->vdev, VFL_TYPE_VIDEO, -1);
++	if (!ret)
++		dev_info(c->dev, "%s: sensor %s, %ux%u\n",
++			 video_device_node_name(&c->vdev), c->sensor->name,
++			 c->pix.width, c->pix.height);
++	return ret;
++}
++
++static void cif_unbind(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
++		       struct v4l2_async_subdev *asd)
++{
++	struct cif *c = container_of(nf, struct cif, nf);
++
++	if (video_is_registered(&c->vdev))
++		vb2_video_unregister_device(&c->vdev);
++}
++
++static const struct v4l2_async_notifier_operations cif_nf_ops = {
++	.bound = cif_bound,
++	.complete = cif_complete,
++	.unbind = cif_unbind,
++};
++
++static int cif_parse_sensor(struct cif *c)
++{
++	struct v4l2_fwnode_endpoint ep = { .bus_type = V4L2_MBUS_PARALLEL };
++	struct v4l2_async_subdev *asd;
++	struct fwnode_handle *fw;
++	int ret;
++
++	fw = fwnode_graph_get_next_endpoint(dev_fwnode(c->dev), NULL);
++	if (!fw)
++		return dev_err_probe(c->dev, -ENODEV, "no endpoint\n");
++	ret = v4l2_fwnode_endpoint_parse(fw, &ep);
++	if (ret)
++		goto out;
++	c->bus_flags = ep.bus.parallel.flags;
++	if (c->bus_flags & V4L2_MBUS_PCLK_SAMPLE_FALLING) {
++		dev_err(c->dev, "falling pixel clock edge is not supported\n");
++		ret = -EINVAL;
++		goto out;
++	}
++	asd = v4l2_async_nf_add_fwnode_remote(&c->nf, fw, struct v4l2_async_subdev);
++	ret = PTR_ERR_OR_ZERO(asd);
++out:
++	fwnode_handle_put(fw);
++	return ret;
++}
++
++static int cif_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct vb2_queue *q;
++	struct cif *c;
++	int ret, irq;
++
++	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
++	if (!c)
++		return -ENOMEM;
++	c->dev = dev;
++	platform_set_drvdata(pdev, c);
++	mutex_init(&c->lock);
++	spin_lock_init(&c->slock);
++	INIT_LIST_HEAD(&c->bufs);
++
++	c->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(c->base))
++		return PTR_ERR(c->base);
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++	c->irq = irq;
++	c->clks[0].id = "aclk";
++	c->clks[1].id = "hclk";
++	c->clks[2].id = "pclkin";
++	ret = devm_clk_bulk_get(dev, ARRAY_SIZE(c->clks), c->clks);
++	if (ret)
++		return dev_err_probe(dev, ret, "clocks\n");
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++
++	/* 3.0 may have left the block running: stop it before the interrupt */
++	ret = clk_bulk_prepare_enable(ARRAY_SIZE(c->clks), c->clks);
++	if (ret)
++		return ret;
++	cif_w(c, CIF_CTRL, CTRL_AXI_BURST_16);
++	cif_w(c, CIF_INTEN, 0);
++	cif_w(c, CIF_INTSTAT, ~0);
++	clk_bulk_disable_unprepare(ARRAY_SIZE(c->clks), c->clks);
++
++	ret = devm_request_irq(dev, irq, cif_irq, 0, dev_name(dev), c);
++	if (ret)
++		return ret;
++
++	ret = v4l2_device_register(dev, &c->v4l2_dev);
++	if (ret)
++		return ret;
++
++	q = &c->q;
++	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++	q->io_modes = VB2_MMAP | VB2_DMABUF | VB2_READ;
++	q->drv_priv = c;
++	q->ops = &cif_vb2_ops;
++	q->mem_ops = &vb2_dma_contig_memops;
++	q->buf_struct_size = sizeof(struct cif_buf);
++	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
++	q->min_buffers_needed = 2;
++	q->lock = &c->lock;
++	q->dev = dev;
++	ret = vb2_queue_init(q);
++	if (ret)
++		goto err_v4l2;
++
++	strscpy(c->vdev.name, "rk2928-cif", sizeof(c->vdev.name));
++	c->vdev.fops = &cif_fops;
++	c->vdev.ioctl_ops = &cif_ioctl_ops;
++	c->vdev.release = video_device_release_empty;
++	c->vdev.v4l2_dev = &c->v4l2_dev;
++	c->vdev.queue = q;
++	c->vdev.lock = &c->lock;
++	c->vdev.device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING |
++			      V4L2_CAP_READWRITE;
++	video_set_drvdata(&c->vdev, c);
++
++	v4l2_async_nf_init(&c->nf);
++	c->nf.ops = &cif_nf_ops;
++	ret = cif_parse_sensor(c);
++	if (!ret)
++		ret = v4l2_async_nf_register(&c->v4l2_dev, &c->nf);
++	if (ret) {
++		v4l2_async_nf_cleanup(&c->nf);
++		goto err_v4l2;
++	}
++	return 0;
++
++err_v4l2:
++	v4l2_device_unregister(&c->v4l2_dev);
++	return ret;
++}
++
++static const struct of_device_id cif_of_match[] = {
++	{ .compatible = "rockchip,rk2928-cif" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, cif_of_match);
++
++static struct platform_driver cif_driver = {
++	.probe = cif_probe,
++	.driver = {
++		.name = "rk2928-cif",
++		.of_match_table = cif_of_match,
++		.suppress_bind_attrs = true,	/* no removal at run time */
++	},
++};
++builtin_platform_driver(cif_driver);
++
++MODULE_DESCRIPTION("Rockchip RK2928 camera interface");
++MODULE_LICENSE("GPL");
+-- 
+2.43.0
+

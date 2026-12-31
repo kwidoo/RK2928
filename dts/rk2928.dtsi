@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Rockchip RK2928: minimal description for the first boot test.
+ *
+ * Every address and interrupt comes from arch/arm/mach-rk2928/include/mach
+ * (io.h, irqs.h) of the Rockchip 3.0 tree. Those headers give absolute
+ * GIC numbers; here SPI = n - 32 and PPI = n - 16. See resource-map.md for
+ * the evidence behind each line.
+ *
+ * The CRU driver only reads the PLL and bus settings left by the previous
+ * boot stage. Boot with clk_ignore_unused until every user has a node.
+ *
+ * Left out on purpose (a node with status = "disabled" does not help here,
+ * these are looked up without checking it, or are unsafe):
+ *  - cache-controller@10138000 (PL310): the loader switches it off before the
+ *    jump; l2x0_of_init() ignores "status".
+ *  - global-timer@1013c200, local-timer@1013c600: clocked from the CPU PLL,
+ *    not needed and not tested.
+ */
+
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/clock/rk2928-cru.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	compatible = "rockchip,rk2928";
+	interrupt-parent = <&gic>;
+
+	aliases {
+		gpio0 = &gpio0;
+		gpio1 = &gpio1;
+		gpio3 = &gpio3;
+		i2c0 = &i2c0;
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
+		i2c3 = &i2c3;
+		serial2 = &uart2;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a9";
+			reg = <0>;
+		};
+	};
+
+	xin24m: oscillator {
+		compatible = "fixed-clock";
+		clock-frequency = <24000000>;
+		clock-output-names = "xin24m";
+		#clock-cells = <0>;
+	};
+
+	/* pixel clock of the camera sensor; the rate is nominal */
+	ext_cif0: ext-cif0 {
+		compatible = "fixed-clock";
+		clock-frequency = <24000000>;
+		clock-output-names = "ext_cif0";
+		#clock-cells = <0>;
+	};
+
+	gic: interrupt-controller@1013d000 {
+		compatible = "arm,cortex-a9-gic";
+		interrupt-controller;
+		#interrupt-cells = <3>;
+		#address-cells = <0>;
+		reg = <0x1013d000 0x1000>,
+		      <0x1013c100 0x0100>;
+	};
+
+	/* The OTG port at 0x10180000 is left out, its pads can carry UART2. */
+	usb_host: usb@101c0000 {
+		compatible = "rockchip,rk2928-usb", "rockchip,rk3066-usb",
+			     "snps,dwc2";
+		reg = <0x101c0000 0x40000>;
+		interrupts = <GIC_SPI 11 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru HCLK_OTG1>;
+		clock-names = "otg";
+		dr_mode = "host";
+		phys = <&usb_host_phy>;
+		phy-names = "usb2-phy";
+		status = "disabled";
+	};
+
+	/*
+	 * The probe resets the chip. With a kernel that may write, a table of
+	 * bad blocks goes to the flash only with nand-on-flash-bbt.
+	 */
+	nfc: nand-controller@10500000 {
+		compatible = "rockchip,rk2928-nfc";
+		reg = <0x10500000 0x4000>;
+		interrupts = <GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru HCLK_NANDC>;
+		clock-names = "ahb";
+		pinctrl-names = "default";
+		pinctrl-0 = <&nand_bus &nand_ctl>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	/*
+	 * FIFO depth, its address and 4 data lines: rk29_sdmmc.h, board-rk2928-sdk.c. DMA is
+	 * not described, the driver then moves the data with the CPU.
+	 */
+	sdmmc: mmc@10214000 {
+		compatible = "rockchip,rk2928-dw-mshc";
+		reg = <0x10214000 0x4000>;
+		interrupts = <GIC_SPI 14 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru HCLK_SDMMC>, <&cru SCLK_SDMMC>;
+		clock-names = "biu", "ciu";
+		fifo-depth = <256>;
+		data-addr = <0x200>;
+		bus-width = <4>;
+		status = "disabled";
+	};
+
+	cru: clock-controller@20000000 {
+		compatible = "rockchip,rk2928-cru";
+		reg = <0x20000000 0x1000>;
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+	};
+
+	grf: syscon@20008000 {
+		compatible = "rockchip,rk2928-grf", "syscon", "simple-mfd";
+		reg = <0x20008000 0x1000>;
+
+		usb_host_phy: usb-phy {
+			compatible = "rockchip,rk2928-usb-host-phy";
+			clocks = <&cru SCLK_OTGPHY1>;
+			resets = <&cru SRST_OTG1>, <&cru SRST_USBPHY1>,
+				 <&cru SRST_OTGC1>;
+			#phy-cells = <0>;
+			status = "disabled";
+		};
+	};
+
+	/*
+	 * Bank 1 holds the board power. Neither the bank driver nor a request
+	 * "as is" writes levels or directions, so the state of the previous boot
+	 * stage stays.
+	 */
+	pinctrl: pinctrl {
+		compatible = "rockchip,rk2928-pinctrl";
+		rockchip,grf = <&grf>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		gpio0: gpio@2007c000 {
+			compatible = "rockchip,gpio-bank";
+			reg = <0x2007c000 0x100>;
+			interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cru PCLK_GPIO0>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		gpio1: gpio@20080000 {
+			compatible = "rockchip,gpio-bank";
+			reg = <0x20080000 0x100>;
+			interrupts = <GIC_SPI 37 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cru PCLK_GPIO1>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		gpio3: gpio@20088000 {
+			compatible = "rockchip,gpio-bank";
+			reg = <0x20088000 0x100>;
+			interrupts = <GIC_SPI 39 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cru PCLK_GPIO3>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		pcfg_pull_none: pcfg-pull-none {
+			bias-disable;
+		};
+
+		pwm0 {
+			pwm0_pin: pwm0-pin {
+				rockchip,pins = <0 RK_PD2 1 &pcfg_pull_none>;
+			};
+		};
+
+		/* The reset state of the pads; the 3.0 kernel does not change it for I2C. */
+		pcfg_pull_default: pcfg-pull-default {
+			bias-pull-pin-default;
+		};
+
+		/* As set by the vendor's NAND module. CS1 to CS3 and DQS are not used. */
+		nand {
+			nand_bus: nand-bus {
+				rockchip,pins = <1 RK_PD0 1 &pcfg_pull_default>,
+						<1 RK_PD1 1 &pcfg_pull_default>,
+						<1 RK_PD2 1 &pcfg_pull_default>,
+						<1 RK_PD3 1 &pcfg_pull_default>,
+						<1 RK_PD4 1 &pcfg_pull_default>,
+						<1 RK_PD5 1 &pcfg_pull_default>,
+						<1 RK_PD6 1 &pcfg_pull_default>,
+						<1 RK_PD7 1 &pcfg_pull_default>;
+			};
+
+			/* ALE, CLE, WRN, RDN, RDY, WP, CS0 */
+			nand_ctl: nand-ctl {
+				rockchip,pins = <2 RK_PA0 1 &pcfg_pull_default>,
+						<2 RK_PA1 1 &pcfg_pull_default>,
+						<2 RK_PA2 1 &pcfg_pull_default>,
+						<2 RK_PA3 1 &pcfg_pull_default>,
+						<2 RK_PA4 1 &pcfg_pull_default>,
+						<2 RK_PA5 1 &pcfg_pull_default>,
+						<2 RK_PA6 1 &pcfg_pull_default>;
+			};
+		};
+
+		i2c0 {
+			i2c0_xfer: i2c0-xfer {
+				rockchip,pins = <0 RK_PA0 1 &pcfg_pull_default>,
+						<0 RK_PA1 1 &pcfg_pull_default>;
+			};
+		};
+
+		i2c1 {
+			i2c1_xfer: i2c1-xfer {
+				rockchip,pins = <0 RK_PA2 1 &pcfg_pull_default>,
+						<0 RK_PA3 1 &pcfg_pull_default>;
+			};
+		};
+
+		i2c2 {
+			i2c2_xfer: i2c2-xfer {
+				rockchip,pins = <2 RK_PC4 3 &pcfg_pull_default>,
+						<2 RK_PC5 3 &pcfg_pull_default>;
+			};
+		};
+
+		i2c3 {
+			i2c3_xfer: i2c3-xfer {
+				rockchip,pins = <0 RK_PA6 1 &pcfg_pull_default>,
+						<0 RK_PA7 1 &pcfg_pull_default>;
+			};
+		};
+	};
+
+	/* The camera pads carry nothing else on this SoC: no pinctrl. */
+	cif: camera@1010a000 {
+		compatible = "rockchip,rk2928-cif";
+		reg = <0x1010a000 0x2000>;
+		interrupts = <GIC_SPI 8 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru ACLK_CIF>, <&cru HCLK_CIF>, <&cru PCLKIN_CIF>;
+		clock-names = "aclk", "hclk", "pclkin";
+		status = "disabled";
+	};
+
+	lcdc: display-controller@1010e000 {
+		compatible = "rockchip,rk2928-lcdc";
+		reg = <0x1010e000 0x100>;
+		interrupts = <GIC_SPI 9 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru HCLK_LCDC>, <&cru ACLK_LCDC>, <&cru DCLK_LCDC>;
+		clock-names = "hclk", "aclk", "dclk";
+		rockchip,grf = <&grf>;
+		status = "disabled";
+	};
+
+	pwm0: pwm@20050000 {
+		compatible = "rockchip,rk2928-pwm";
+		reg = <0x20050000 0x10>;
+		clocks = <&cru PCLK_PWM>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm0_pin>;
+		#pwm-cells = <2>;
+		status = "disabled";
+	};
+
+	/*
+	 * dw_apb_timer_of.c takes the first node as clockevent and the second
+	 * one as clocksource, the same split as in mach-rk2928/timer.c.
+	 */
+	timer0: timer@20044000 {
+		compatible = "snps,dw-apb-timer";
+		reg = <0x20044000 0x2000>;
+		interrupts = <GIC_SPI 28 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&xin24m>;
+		clock-names = "timer";
+	};
+
+	timer1: timer@20046000 {
+		compatible = "snps,dw-apb-timer";
+		reg = <0x20046000 0x2000>;
+		interrupts = <GIC_SPI 29 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&xin24m>;
+		clock-names = "timer";
+	};
+
+	/*
+	 * The driver needs the i2cN aliases: N selects the bit in GRF_SOC_CON1
+	 * that connects the new I2C controller instead of the RK29 one.
+	 */
+	i2c1: i2c@20056000 {
+		compatible = "rockchip,rk2928-i2c";
+		reg = <0x20056000 0x1000>;
+		interrupts = <GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru PCLK_I2C1>;
+		clock-names = "i2c";
+		rockchip,grf = <&grf>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c1_xfer>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c2: i2c@2005a000 {
+		compatible = "rockchip,rk2928-i2c";
+		reg = <0x2005a000 0x1000>;
+		interrupts = <GIC_SPI 26 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru PCLK_I2C2>;
+		clock-names = "i2c";
+		rockchip,grf = <&grf>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c2_xfer>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c3: i2c@2005e000 {
+		compatible = "rockchip,rk2928-i2c";
+		reg = <0x2005e000 0x1000>;
+		interrupts = <GIC_SPI 27 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru PCLK_I2C3>;
+		clock-names = "i2c";
+		rockchip,grf = <&grf>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c3_xfer>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c0: i2c@20072000 {
+		compatible = "rockchip,rk2928-i2c";
+		reg = <0x20072000 0x1000>;
+		interrupts = <GIC_SPI 24 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru PCLK_I2C0>;
+		clock-names = "i2c";
+		rockchip,grf = <&grf>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c0_xfer>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	saradc: saradc@2006c000 {
+		compatible = "rockchip,rk2928-saradc";
+		reg = <0x2006c000 0x100>;
+		interrupts = <GIC_SPI 17 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cru SCLK_SARADC>, <&cru PCLK_SARADC>;
+		clock-names = "saradc", "apb_pclk";
+		#io-channel-cells = <1>;
+		status = "disabled";
+	};
+
+	uart2: serial@20068000 {
+		compatible = "snps,dw-apb-uart";
+		reg = <0x20068000 0x400>;
+		interrupts = <GIC_SPI 22 IRQ_TYPE_LEVEL_HIGH>;
+		reg-shift = <2>;
+		reg-io-width = <4>;
+		clocks = <&xin24m>;
+		clock-names = "baudclk";
+		status = "disabled";
+	};
+};

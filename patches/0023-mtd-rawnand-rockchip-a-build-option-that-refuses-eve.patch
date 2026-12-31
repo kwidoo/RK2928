@@ -1,0 +1,277 @@
+From 3d2ec791f2036d753629886b23d0aacda163b843 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 11:50:08 +0000
+Subject: [PATCH 23/24] mtd: rawnand: rockchip: a build option that refuses
+ every write and erase
+
+For boards whose NAND holds the only copy of the loader. The page write
+functions are not compiled, the WP# pin stays asserted, the MTD device is read
+only, there is no bad block scan, and an allow list lets only read, status, ID,
+reset and the volatile Hynix read-retry commands through to the chip.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ drivers/mtd/nand/raw/Kconfig                  |  13 ++
+ .../mtd/nand/raw/rockchip-nand-controller.c   | 168 +++++++++++++++++-
+ 2 files changed, 179 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+index 602952b3f..907cc3ca4 100644
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -448,6 +448,19 @@ config MTD_NAND_ROCKCHIP
+ 	    NFC v800: RK3308, RV1108
+ 	    NFC v900: PX30, RK3326
+ 
++config MTD_NAND_ROCKCHIP_RDONLY
++	bool "Rockchip NAND controller: refuse every write and erase"
++	depends on MTD_NAND_ROCKCHIP
++	help
++	  Leaves the page write functions out of the driver, keeps the write
++	  protect pin of the chip asserted, does not look for or create a bad
++	  block table, registers the MTD device read only, and passes only a
++	  short list of commands to the chip. Program and erase commands are
++	  not in the list, whoever sends them.
++
++	  For boards whose flash holds the only copy of something, or while
++	  the driver is being brought up. If unsure, say N.
++
+ config MTD_NAND_PL35X
+ 	tristate "ARM PL35X NAND controller"
+ 	depends on OF || COMPILE_TEST
+diff --git a/drivers/mtd/nand/raw/rockchip-nand-controller.c b/drivers/mtd/nand/raw/rockchip-nand-controller.c
+index a58c2885a..a16fabd36 100644
+--- a/drivers/mtd/nand/raw/rockchip-nand-controller.c
++++ b/drivers/mtd/nand/raw/rockchip-nand-controller.c
+@@ -197,6 +197,9 @@ struct rk_nfc {
+ 	u32 oob_buf_size;
+ 
+ 	unsigned long assigned_cs;
++
++	/* Read only build: the chip takes parameter bytes, not data */
++	bool param_mode;
+ };
+ 
+ /*
+@@ -476,10 +479,133 @@ static const struct nand_op_parser rk_nfc_op_parser = NAND_OP_PARSER(
+ 		NAND_OP_PARSER_PAT_WAITRDY_ELEM(true)),
+ );
+ 
++#ifdef CONFIG_MTD_NAND_ROCKCHIP_RDONLY
++static bool rk_nfc_cmd_allowed(u8 opcode)
++{
++	switch (opcode) {
++	case NAND_CMD_READ0:
++	case NAND_CMD_READSTART:
++	case NAND_CMD_RNDOUT:
++	case NAND_CMD_RNDOUTSTART:
++	case NAND_CMD_READID:
++	case NAND_CMD_STATUS:
++	case NAND_CMD_RESET:
++	/*
++	 * Hynix read-retry: parameter registers and the way into and out of
++	 * the OTP area. Nothing here outlives a reset of the chip.
++	 */
++	case 0x36:
++	case 0x16:
++	case 0x17:
++	case 0x04:
++	case 0x19:
++	case 0x38:
++		return true;
++	}
++
++	return false;
++}
++
++/* Parameter registers of the Hynix read-retry and OTP sequences */
++static bool rk_nfc_param_allowed(u8 reg)
++{
++	static const u8 regs[] = {
++		0xcc, 0xbf, 0xaa, 0xab, 0xcd, 0xad, 0xae, 0xaf, 0xff,
++	};
++
++	return memchr(regs, reg, sizeof(regs));
++}
++
++/* Nothing of a refused operation reaches the chip, not even its first command. */
++static int rk_nfc_check_op(struct nand_chip *chip,
++			   const struct nand_operation *op, bool check_only)
++{
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++	bool param = nfc->param_mode;
++	unsigned int i;
++
++	for (i = 0; i < op->ninstrs; i++) {
++		const struct nand_op_instr *instr = &op->instrs[i];
++
++		switch (instr->type) {
++		case NAND_OP_CMD_INSTR:
++			if (!rk_nfc_cmd_allowed(instr->ctx.cmd.opcode))
++				goto refuse;
++			param = instr->ctx.cmd.opcode == 0x36;
++			break;
++		case NAND_OP_DATA_OUT_INSTR:
++			if (!param || i != 1 || op->ninstrs != 2 ||
++			    instr->ctx.data.len != 1 ||
++			    op->instrs[0].type != NAND_OP_ADDR_INSTR ||
++			    op->instrs[0].ctx.addr.naddrs != 1 ||
++			    !rk_nfc_param_allowed(op->instrs[0].ctx.addr.addrs[0]))
++				goto refuse;
++			break;
++		default:
++			break;
++		}
++	}
++
++	if (!check_only)
++		nfc->param_mode = param;
++
++	return 0;
++
++refuse:
++	dev_warn_ratelimited(nfc->dev, "read only build: operation refused (%s 0x%02x)\n",
++			     op->instrs[i].type == NAND_OP_CMD_INSTR ?
++			     "command" : "data, instruction",
++			     op->instrs[i].type == NAND_OP_CMD_INSTR ?
++			     op->instrs[i].ctx.cmd.opcode : i);
++	return -EPERM;
++}
++
++static void rk_nfc_make_rdonly(struct nand_chip *chip)
++{
++	struct mtd_info *mtd = nand_to_mtd(chip);
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++	u8 status = 0;
++	int ret;
++
++	mtd->flags &= ~(MTD_WRITEABLE | MTD_BIT_WRITEABLE);
++	mtd->flags |= MTD_NO_ERASE;
++	mtd->_erase = NULL;
++	mtd->_write = NULL;
++	mtd->_panic_write = NULL;
++	mtd->_write_oob = NULL;
++	mtd->_block_markbad = NULL;
++	/* The vendor's translation layer puts its data where the marks were. */
++	mtd->_block_isbad = NULL;
++
++	nand_select_target(chip, 0);
++	ret = nand_status_op(chip, &status);
++	nand_deselect_target(chip);
++	dev_info(nfc->dev, "read only build: write protect pin %s, status 0x%02x\n",
++		 ret ? "unknown" : status & NAND_STATUS_WP ? "NOT SEEN BY THE CHIP" :
++		 "active", status);
++}
++#else
++static int rk_nfc_check_op(struct nand_chip *chip,
++			   const struct nand_operation *op, bool check_only)
++{
++	return 0;
++}
++
++static void rk_nfc_make_rdonly(struct nand_chip *chip)
++{
++}
++#endif /* CONFIG_MTD_NAND_ROCKCHIP_RDONLY */
++
+ static int rk_nfc_exec_op(struct nand_chip *chip,
+ 			  const struct nand_operation *op,
+ 			  bool check_only)
+ {
++	int ret;
++
++	ret = rk_nfc_check_op(chip, op, check_only);
++	if (ret)
++		return ret;
++
+ 	if (!check_only)
+ 		rk_nfc_select_chip(chip, op->cs);
+ 
+@@ -546,6 +672,9 @@ static void rk_nfc_xfer_start(struct rk_nfc *nfc, u8 rw, u8 n_KB,
+ {
+ 	u32 dma_reg, fl_reg, bch_reg;
+ 
++	if (IS_ENABLED(CONFIG_MTD_NAND_ROCKCHIP_RDONLY))
++		rw = NFC_READ;
++
+ 	dma_reg = DMA_ST | ((!rw) << DMA_WR) | DMA_EN | (2 << DMA_AHB_SIZE) |
+ 	      (7 << DMA_BURST_SIZE) | (16 << DMA_INC_NUM);
+ 
+@@ -579,6 +708,29 @@ static int rk_nfc_wait_for_xfer_done(struct rk_nfc *nfc)
+ 					 10, NFC_TIMEOUT);
+ }
+ 
++#ifdef CONFIG_MTD_NAND_ROCKCHIP_RDONLY
++static int rk_nfc_write_page_raw(struct nand_chip *chip, const u8 *buf,
++				 int oob_on, int page)
++{
++	return -EROFS;
++}
++
++static int rk_nfc_write_page_hwecc(struct nand_chip *chip, const u8 *buf,
++				   int oob_on, int page)
++{
++	return -EROFS;
++}
++
++static int rk_nfc_write_oob(struct nand_chip *chip, int page)
++{
++	return -EROFS;
++}
++
++static int rk_nfc_write_oob_raw(struct nand_chip *chip, int page)
++{
++	return -EROFS;
++}
++#else
+ static int rk_nfc_write_page_raw(struct nand_chip *chip, const u8 *buf,
+ 				 int oob_on, int page)
+ {
+@@ -782,6 +934,11 @@ static int rk_nfc_write_oob(struct nand_chip *chip, int page)
+ 	return rk_nfc_write_page_hwecc(chip, NULL, 1, page);
+ }
+ 
++static int rk_nfc_write_oob_raw(struct nand_chip *chip, int page)
++{
++	return rk_nfc_write_page_raw(chip, NULL, 1, page);
++}
++#endif /* CONFIG_MTD_NAND_ROCKCHIP_RDONLY */
+ 
+ static int rk_nfc_read_page_raw(struct nand_chip *chip, u8 *buf, int oob_on,
+ 				int page)
+@@ -1061,8 +1218,11 @@ static int rk_nfc_read_oob(struct nand_chip *chip, int page)
+ 
+ static inline void rk_nfc_hw_init(struct rk_nfc *nfc)
+ {
+-	/* Disable flash wp. */
+-	writel(FMCTL_WP, nfc->regs + NFC_FMCTL);
++	/* The bit is the level of the WP# pin: 1 lets the chip write. */
++	if (IS_ENABLED(CONFIG_MTD_NAND_ROCKCHIP_RDONLY))
++		writel(0, nfc->regs + NFC_FMCTL);
++	else
++		writel(FMCTL_WP, nfc->regs + NFC_FMCTL);
+ 	/* Config default timing 40ns at 150 Mhz NFC clock. */
+ 	writel(0x1081, nfc->regs + NFC_FMWAIT);
+ 	nfc->cur_timing = 0x1081;
+@@ -1357,6 +1517,8 @@ static int rk_nfc_nand_chip_init(struct device *dev, struct rk_nfc *nfc,
+ 	nand_set_controller_data(chip, nfc);
+ 
+ 	chip->options |= NAND_USES_DMA | NAND_NO_SUBPAGE_WRITE;
++	if (IS_ENABLED(CONFIG_MTD_NAND_ROCKCHIP_RDONLY))
++		chip->options |= NAND_SKIP_BBTSCAN;
+ 	/* A bad block table on the flash only if the DT asks for it */
+ 	chip->bbt_options = NAND_BBT_NO_OOB;
+ 
+@@ -1378,6 +1540,8 @@ static int rk_nfc_nand_chip_init(struct device *dev, struct rk_nfc *nfc,
+ 	if (ret)
+ 		return ret;
+ 
++	rk_nfc_make_rdonly(chip);
++
+ 	ret = mtd_device_register(mtd, NULL, 0);
+ 	if (ret) {
+ 		dev_err(dev, "MTD parse partition error\n");
+-- 
+2.43.0
+

@@ -1,0 +1,178 @@
+From 2ea2e35bf032813893efd5858e299d95a18926c0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 19:02:18 +0000
+Subject: [PATCH] ARM: dts: rockchip: R104 stage 2, Debian root from the
+ read-only SD card
+
+Drop keep_bootcon, the 8250 console is proven, and add the stage 2 config.
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts |   4 +-
+ arch/arm/configs/rk2928_r104_stage2.config | 135 +++++++++++++++++++++
+ 2 files changed, 137 insertions(+), 2 deletions(-)
+ create mode 100644 arch/arm/configs/rk2928_r104_stage2.config
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index 9cc11428c..38ad8e32d 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /*
+- * GoClever R104 (MIDC410, RK2928, 1 GiB DDR3), stage 1:
++ * GoClever R104 (MIDC410, RK2928, 1 GiB DDR3), stages 1 and 2:
+  * serial console, initramfs in RAM, SD card. No USB, GPIO or regulator.
+  */
+ 
+@@ -12,7 +12,7 @@ / {
+ 	compatible = "goclever,r104", "rockchip,rk2928";
+ 
+ 	chosen {
+-		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 keep_bootcon ignore_loglevel clk_ignore_unused rdinit=/init";
++		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 ignore_loglevel clk_ignore_unused rdinit=/init";
+ 		stdout-path = "serial2:115200n8";
+ 	};
+ 
+diff --git a/arch/arm/configs/rk2928_r104_stage2.config b/arch/arm/configs/rk2928_r104_stage2.config
+new file mode 100644
+index 000000000..a9ed6af8f
+--- /dev/null
++++ b/arch/arm/configs/rk2928_r104_stage2.config
+@@ -0,0 +1,135 @@
++# RK2928 / GoClever R104, stage 2: Debian userspace, SD card read only, all writes in RAM.
++# Used as: make KCONFIG_ALLCONFIG=<this file> allnoconfig
++CONFIG_MMU=y
++CONFIG_ARCH_MULTIPLATFORM=y
++CONFIG_ARCH_MULTI_V7=y
++# CONFIG_ARCH_MULTI_V6 is not set
++CONFIG_ARCH_ROCKCHIP=y
++# CONFIG_SMP is not set
++CONFIG_VMSPLIT_3G=y
++CONFIG_AEABI=y
++CONFIG_ARM_THUMB=y
++CONFIG_VFP=y
++CONFIG_VFPv3=y
++CONFIG_NEON=y
++CONFIG_HZ_100=y
++CONFIG_HIGH_RES_TIMERS=y
++CONFIG_ARM_ERRATA_754322=y
++CONFIG_ARM_ERRATA_775420=y
++CONFIG_LOCALVERSION="-r104-stage2"
++# CONFIG_LOCALVERSION_AUTO is not set
++
++# Image format: raw zImage with the DTB appended, load address 0x60408000.
++CONFIG_AUTO_ZRELADDR=y
++CONFIG_USE_OF=y
++CONFIG_ARM_APPENDED_DTB=y
++# The loader passes ATAG_CORE and ATAG_CMDLINE only. Ignore both, so that the
++# root= and initrd= of a stray parameter file cannot reach this kernel.
++# CONFIG_ARM_ATAG_DTB_COMPAT is not set
++# CONFIG_ATAGS is not set
++CONFIG_KERNEL_GZIP=y
++CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
++
++# First message: UART2 at 0x20068000 (the SDK calls the same address RK29 UART2)
++CONFIG_EXPERT=y
++CONFIG_PRINTK=y
++CONFIG_PRINTK_TIME=y
++CONFIG_BUG=y
++CONFIG_KALLSYMS=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_DEBUG_LL=y
++CONFIG_DEBUG_RK29_UART2=y
++CONFIG_DEBUG_UART_8250_WORD=y
++CONFIG_DEBUG_UNCOMPRESS=y
++CONFIG_EARLY_PRINTK=y
++CONFIG_PANIC_TIMEOUT=0
++
++CONFIG_TTY=y
++CONFIG_SERIAL_8250=y
++# CONFIG_SERIAL_8250_DEPRECATED_OPTIONS is not set
++CONFIG_SERIAL_8250_CONSOLE=y
++CONFIG_SERIAL_8250_NR_UARTS=3
++CONFIG_SERIAL_8250_RUNTIME_UARTS=3
++CONFIG_SERIAL_8250_DW=y
++CONFIG_SERIAL_OF_PLATFORM=y
++
++# Userspace from RAM
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_INITRAMFS_SOURCE=""
++CONFIG_RD_GZIP=y
++CONFIG_BINFMT_ELF=y
++CONFIG_BINFMT_SCRIPT=y
++CONFIG_DEVTMPFS=y
++CONFIG_PROC_FS=y
++CONFIG_PROC_SYSCTL=y
++CONFIG_SYSFS=y
++CONFIG_SHMEM=y
++CONFIG_TMPFS=y
++CONFIG_FUTEX=y
++CONFIG_EPOLL=y
++CONFIG_SIGNALFD=y
++CONFIG_POSIX_TIMERS=y
++# busybox armhf still uses the 32-bit time system calls (sleep, nanosleep)
++CONFIG_COMPAT_32BIT_TIME=y
++CONFIG_MULTIUSER=y
++CONFIG_SYSFS_SYSCALL=y
++
++# Clock and reset controller
++CONFIG_COMMON_CLK_ROCKCHIP=y
++CONFIG_CLK_RK2928=y
++CONFIG_RESET_CONTROLLER=y
++CONFIG_DEBUG_FS=y
++
++# SD card. MMC_FORCE_READONLY refuses all commands that could change it.
++CONFIG_BLOCK=y
++CONFIG_MSDOS_PARTITION=y
++CONFIG_PM=y
++CONFIG_MMC=y
++CONFIG_MMC_FORCE_READONLY=y
++CONFIG_MMC_BLOCK=y
++CONFIG_MMC_DW=y
++CONFIG_MMC_DW_PLTFM=y
++CONFIG_MMC_DW_ROCKCHIP=y
++CONFIG_EXT4_FS=y
++CONFIG_VFAT_FS=y
++CONFIG_NLS_CODEPAGE_437=y
++CONFIG_NLS_ISO8859_1=y
++
++# No path to NAND or USB.
++# CONFIG_MTD is not set
++# CONFIG_MTD_RAW_NAND is not set
++# CONFIG_MTD_NAND_ROCKCHIP is not set
++# CONFIG_USB_SUPPORT is not set
++# CONFIG_MODULES is not set
++# CONFIG_DEVMEM is not set
++# CONFIG_I2C is not set
++# CONFIG_SPI is not set
++# CONFIG_WATCHDOG is not set
++# CONFIG_CPU_FREQ is not set
++# CONFIG_SUSPEND is not set
++# CONFIG_NETDEVICES is not set
++# CONFIG_WIRELESS is not set
++# CONFIG_MAGIC_SYSRQ is not set
++
++# What Debian 8 needs: udev talks over netlink, ssh and syslog use sockets
++CONFIG_OVERLAY_FS=y
++CONFIG_TMPFS_XATTR=y
++CONFIG_TMPFS_POSIX_ACL=y
++CONFIG_NET=y
++CONFIG_UNIX=y
++CONFIG_INET=y
++CONFIG_PACKET=y
++CONFIG_UNIX98_PTYS=y
++CONFIG_FILE_LOCKING=y
++CONFIG_INOTIFY_USER=y
++CONFIG_FHANDLE=y
++CONFIG_TIMERFD=y
++CONFIG_EVENTFD=y
++CONFIG_AIO=y
++CONFIG_ADVISE_SYSCALLS=y
++CONFIG_SYSVIPC=y
++CONFIG_POSIX_MQUEUE=y
++CONFIG_SECCOMP=y
++CONFIG_SECCOMP_FILTER=y
++CONFIG_KUSER_HELPERS=y
++CONFIG_PROC_PAGE_MONITOR=y
+-- 
+2.43.0
+

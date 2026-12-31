@@ -1,0 +1,208 @@
+From 0b21e361857fb9619a7d730756555256221813e0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 11:49:05 +0000
+Subject: [PATCH 21/24] mtd: rawnand: hynix: read-retry for the 20nm A die, ID
+ ad de 94 da 74
+
+Only five ID bytes of the chip on the GoClever R104 are known. Geometry
+(8 KiB pages, 2 MiB blocks, 40 bit ECC) is the one that the factory loader
+stores in its ID block.
+
+The read-retry table comes from the OTP area. The sequence and the format of
+the table are those of the vendor driver. All of it is volatile: a reset or a
+power cycle brings the default values back. A chip without a readable table
+still works, only without read-retry.
+
+The chip needs a pause between the address and the data byte of a parameter
+register write.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ drivers/mtd/nand/raw/nand_hynix.c | 140 +++++++++++++++++++++++++++++-
+ drivers/mtd/nand/raw/nand_ids.c   |   5 ++
+ 2 files changed, 144 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/nand/raw/nand_hynix.c b/drivers/mtd/nand/raw/nand_hynix.c
+index 49e36767d..4814cf3db 100644
+--- a/drivers/mtd/nand/raw/nand_hynix.c
++++ b/drivers/mtd/nand/raw/nand_hynix.c
+@@ -90,8 +90,10 @@ static int hynix_nand_reg_write_op(struct nand_chip *chip, u8 addr, u8 val)
+ 	u16 column = ((u16)addr << 8) | addr;
+ 
+ 	if (nand_has_exec_op(chip)) {
++		const struct nand_interface_config *conf =
++			nand_get_interface_config(chip);
+ 		struct nand_op_instr instrs[] = {
+-			NAND_OP_ADDR(1, &addr, 0),
++			NAND_OP_ADDR(1, &addr, NAND_COMMON_TIMING_NS(conf, tADL_min)),
+ 			NAND_OP_8BIT_DATA_OUT(1, &val, 0),
+ 		};
+ 		struct nand_operation op = NAND_OPERATION(chip->cur_cs, instrs);
+@@ -369,11 +371,147 @@ static const struct hynix_read_retry_otp hynix_mlc_1xnm_rr_otps[] = {
+ 	},
+ };
+ 
++/*
++ * 20nm A die (H27UCG8T2ATR). The OTP page holds the number of modes and the
++ * number of registers, one byte each, and then eight copies of the table. A
++ * copy is 64 bytes followed by the same 64 bytes inverted. The first copy in
++ * which both halves agree is good.
++ */
++#define NAND_HYNIX_20NM_RR_MODES	8
++#define NAND_HYNIX_20NM_RR_REGS		8
++#define NAND_HYNIX_20NM_RR_COPIES	8
++#define NAND_HYNIX_20NM_RR_PAGE		0x200
++#define NAND_HYNIX_20NM_RR_SET	\
++	(NAND_HYNIX_20NM_RR_MODES * NAND_HYNIX_20NM_RR_REGS)
++#define NAND_HYNIX_20NM_RR_SIZE	\
++	(2 + NAND_HYNIX_20NM_RR_COPIES * 2 * NAND_HYNIX_20NM_RR_SET)
++
++static bool hynix_is_20nm_a_die(struct nand_chip *chip)
++{
++	static const u8 id[] = { 0xad, 0xde, 0x94, 0xda, 0x74 };
++
++	return chip->id.len >= sizeof(id) &&
++	       !memcmp(chip->id.data, id, sizeof(id));
++}
++
++static int hynix_20nm_read_otp(struct nand_chip *chip, u8 *buf)
++{
++	static const u8 enter[] = {
++		NAND_HYNIX_CMD_APPLY_PARAMS, 0x17, 0x04, 0x19,
++	};
++	int i, ret;
++
++	ret = hynix_nand_cmd_op(chip, NAND_HYNIX_CMD_SET_PARAMS);
++	if (ret)
++		return ret;
++
++	ret = hynix_nand_reg_write_op(chip, 0xff, 0x40);
++	if (ret)
++		return ret;
++
++	ret = hynix_nand_reg_write_op(chip, 0xcc, 0x4d);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < ARRAY_SIZE(enter); i++) {
++		ret = hynix_nand_cmd_op(chip, enter[i]);
++		if (ret)
++			return ret;
++	}
++
++	return nand_read_page_op(chip, NAND_HYNIX_20NM_RR_PAGE, 0, buf,
++				 NAND_HYNIX_20NM_RR_SIZE);
++}
++
++static int hynix_20nm_leave_otp(struct nand_chip *chip)
++{
++	const struct nand_interface_config *conf =
++		nand_get_interface_config(chip);
++	struct nand_op_instr instrs[] = {
++		NAND_OP_CMD(0x38, NAND_COMMON_TIMING_NS(conf, tWB_max)),
++		NAND_OP_WAIT_RDY(NAND_COMMON_TIMING_MS(conf, tRST_max), 0),
++	};
++	struct nand_operation op = NAND_OPERATION(chip->cur_cs, instrs);
++	int ret;
++
++	ret = nand_reset_op(chip);
++	if (ret)
++		return ret;
++
++	return nand_exec_op(chip, &op);
++}
++
++static int hynix_20nm_rr_init(struct nand_chip *chip)
++{
++	struct hynix_nand *hynix = nand_get_manufacturer_data(chip);
++	struct hynix_read_retry *rr;
++	const u8 *set = NULL;
++	int ret, err, i, j;
++	u8 *buf;
++
++	if (!nand_has_exec_op(chip))
++		return 0;
++
++	buf = kzalloc(NAND_HYNIX_20NM_RR_SIZE, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++
++	ret = nand_reset_op(chip);
++	if (ret)
++		goto out;
++
++	ret = hynix_20nm_read_otp(chip, buf);
++	/* Whatever happened, the chip must go back to its normal array. */
++	err = hynix_20nm_leave_otp(chip);
++	if (!ret)
++		ret = err;
++	if (ret)
++		goto out;
++
++	for (i = 0; i < NAND_HYNIX_20NM_RR_COPIES && !set; i++) {
++		const u8 *copy = buf + 2 + i * 2 * NAND_HYNIX_20NM_RR_SET;
++
++		for (j = 0; j < NAND_HYNIX_20NM_RR_SET; j++)
++			if ((copy[j] ^ copy[j + NAND_HYNIX_20NM_RR_SET]) != 0xff)
++				break;
++		if (j == NAND_HYNIX_20NM_RR_SET)
++			set = copy;
++	}
++
++	if (!set) {
++		/* Not fatal: the chip works, only without read-retry. */
++		pr_warn("no good read-retry table in the OTP area\n");
++		goto out;
++	}
++
++	rr = kzalloc(struct_size(rr, values, NAND_HYNIX_20NM_RR_SET),
++		     GFP_KERNEL);
++	if (!rr) {
++		ret = -ENOMEM;
++		goto out;
++	}
++
++	rr->nregs = NAND_HYNIX_20NM_RR_REGS;
++	rr->regs = hynix_1xnm_mlc_read_retry_regs;
++	memcpy(rr->values, set, NAND_HYNIX_20NM_RR_SET);
++	hynix->read_retry = rr;
++	chip->ops.setup_read_retry = hynix_nand_setup_read_retry;
++	chip->read_retries = NAND_HYNIX_20NM_RR_MODES;
++	pr_info("read-retry table: copy %d of the OTP area is good\n", i);
++
++out:
++	kfree(buf);
++	return ret;
++}
++
+ static int hynix_nand_rr_init(struct nand_chip *chip)
+ {
+ 	int i, ret = 0;
+ 	bool valid_jedecid;
+ 
++	if (hynix_is_20nm_a_die(chip))
++		return hynix_20nm_rr_init(chip);
++
+ 	valid_jedecid = hynix_nand_has_valid_jedecid(chip);
+ 
+ 	/*
+diff --git a/drivers/mtd/nand/raw/nand_ids.c b/drivers/mtd/nand/raw/nand_ids.c
+index dacc5529b..2f5708e44 100644
+--- a/drivers/mtd/nand/raw/nand_ids.c
++++ b/drivers/mtd/nand/raw/nand_ids.c
+@@ -51,6 +51,11 @@ struct nand_flash_dev nand_flash_ids[] = {
+ 		{ .id = {0xad, 0xde, 0x94, 0xda, 0x74, 0xc4} },
+ 		  SZ_8K, SZ_8K, SZ_2M, NAND_NEED_SCRAMBLING, 6, 640,
+ 		  NAND_ECC_INFO(40, SZ_1K) },
++	/* The same die where only five ID bytes are known */
++	{"H27UCG8T2ATR-BC 64G 3.3V 8-bit (5 byte ID)",
++		{ .id = {0xad, 0xde, 0x94, 0xda, 0x74} },
++		  SZ_8K, SZ_8K, SZ_2M, NAND_NEED_SCRAMBLING, 5, 640,
++		  NAND_ECC_INFO(40, SZ_1K) },
+ 	{"H27UCG8T2ETR-BC 64G 3.3V 8-bit",
+ 		{ .id = {0xad, 0xde, 0x14, 0xa7, 0x42, 0x4a} },
+ 		  SZ_16K, SZ_8K, SZ_4M, NAND_NEED_SCRAMBLING, 6, 1664,
+-- 
+2.43.0
+

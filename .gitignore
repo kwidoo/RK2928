@@ -1,0 +1,6 @@
+out/
+out0/
+*.ko
+*.img
+__pycache__/
+.DS_Store

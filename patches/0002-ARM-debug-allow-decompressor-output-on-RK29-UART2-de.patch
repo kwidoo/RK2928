@@ -1,0 +1,39 @@
+From 4eacf180bb5539b23aa67a52d910ddf0b78fdc42 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Wed, 30 Dec 2026 16:26:42 +0000
+Subject: [PATCH 2/2] ARM: debug: allow decompressor output on RK29 UART2
+ (debug aid)
+
+---
+ arch/arm/Kconfig.debug                     | 2 +-
+ arch/arm/configs/rk2928_r104_stage0.config | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/Kconfig.debug b/arch/arm/Kconfig.debug
+index c345775f0..1d2636bd3 100644
+--- a/arch/arm/Kconfig.debug
++++ b/arch/arm/Kconfig.debug
+@@ -1904,7 +1904,7 @@ config DEBUG_UART_8250_PALMCHIP
+ 
+ config DEBUG_UNCOMPRESS
+ 	bool "Enable decompressor debugging via DEBUG_LL output"
+-	depends on !ARCH_MULTIPLATFORM
++	depends on !ARCH_MULTIPLATFORM || DEBUG_RK29_UART2
+ 	depends on !(ARCH_FOOTBRIDGE || ARCH_RPC || ARCH_SA1100)
+ 	depends on DEBUG_LL && !DEBUG_OMAP2PLUS_UART && \
+ 		     (!DEBUG_TEGRA_UART || !ZBOOT_ROM) && \
+diff --git a/arch/arm/configs/rk2928_r104_stage0.config b/arch/arm/configs/rk2928_r104_stage0.config
+index 2fa100f4c..8a8d64d50 100644
+--- a/arch/arm/configs/rk2928_r104_stage0.config
++++ b/arch/arm/configs/rk2928_r104_stage0.config
+@@ -40,6 +40,7 @@ CONFIG_DEBUG_KERNEL=y
+ CONFIG_DEBUG_LL=y
+ CONFIG_DEBUG_RK29_UART2=y
+ CONFIG_DEBUG_UART_8250_WORD=y
++CONFIG_DEBUG_UNCOMPRESS=y
+ CONFIG_EARLY_PRINTK=y
+ CONFIG_PANIC_TIMEOUT=0
+ 
+-- 
+2.43.0
+

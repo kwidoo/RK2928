@@ -1,0 +1,84 @@
+From fc8fd382c5c26a9cfdc9e15b5204556b32a9170e Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Thu, 31 Dec 2026 12:05:41 +0000
+Subject: [PATCH 30/34] clk: rockchip: rk2928: add the camera interface clocks
+
+ACLK/HCLK of the CIF, the sensor pixel clock gate and the 24 MHz sensor clock output. aclk_vio is not touched.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/rockchip/clk-rk2928.c      | 15 +++++++++++++++
+ include/dt-bindings/clock/rk2928-cru.h |  5 +++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/drivers/clk/rockchip/clk-rk2928.c b/drivers/clk/rockchip/clk-rk2928.c
+index fc51fe49f..3bc2083cb 100644
+--- a/drivers/clk/rockchip/clk-rk2928.c
++++ b/drivers/clk/rockchip/clk-rk2928.c
+@@ -27,6 +27,7 @@ PNAME(mux_pll_p)	= { "xin24m", "xin24m" };
+ PNAME(mux_apll_gpll_p)	= { "apll", "gpll" };
+ PNAME(mux_gpll_cpll_p)	= { "gpll", "cpll" };
+ PNAME(mux_cpll_gpll_p)	= { "cpll", "gpll" };
++PNAME(mux_cif_out_p)	= { "cif_out_src", "xin24m" };
+ PNAME(mux_timer_p)	= { "xin24m", "pclk_peri_src" };
+ PNAME(mux_uart0_p)	= { "uart0_src", "uart0_frac", "xin24m" };
+ PNAME(mux_uart1_p)	= { "uart1_src", "uart1_frac", "xin24m" };
+@@ -163,6 +164,20 @@ static struct rockchip_clk_branch rk2928_clk_branches[] __initdata = {
+ 			RK2928_CLKSEL_CON(27), 0, 1, MFLAGS, 8, 8, DFLAGS,
+ 			RK2928_CLKGATE_CON(3), 1, GFLAGS),
+ 
++	/*
++	 * Camera. aclk_vio0 is shared with the display and stays as it is. The
++	 * 24 MHz for the sensor come straight from the crystal, as in 3.0; that
++	 * path has no gate. ext_cif0 is the pixel clock of the sensor.
++	 */
++	GATE(ACLK_CIF, "aclk_cif", "aclk_vio0", 0, RK2928_CLKGATE_CON(6), 5, GFLAGS),
++	GATE(HCLK_CIF, "hclk_cif", "hclk_vio_bus", 0, RK2928_CLKGATE_CON(6), 4, GFLAGS),
++	GATE(PCLKIN_CIF, "pclkin_cif", "ext_cif0", 0, RK2928_CLKGATE_CON(3), 3, GFLAGS),
++	COMPOSITE(0, "cif_out_src", mux_cpll_gpll_p, CLK_SET_RATE_NO_REPARENT,
++			RK2928_CLKSEL_CON(29), 0, 1, MFLAGS, 1, 5, DFLAGS,
++			RK2928_CLKGATE_CON(3), 7, GFLAGS),
++	MUX(SCLK_CIF_OUT, "sclk_cif_out", mux_cif_out_p, 0,
++			RK2928_CLKSEL_CON(29), 7, 1, MFLAGS),
++
+ 	/* slow peripherals */
+ 	COMPOSITE_NOMUX(SCLK_SARADC, "sclk_saradc", "xin24m", 0,
+ 			RK2928_CLKSEL_CON(24), 8, 8, DFLAGS,
+diff --git a/include/dt-bindings/clock/rk2928-cru.h b/include/dt-bindings/clock/rk2928-cru.h
+index 8c55a0c18..8a2e277d7 100644
+--- a/include/dt-bindings/clock/rk2928-cru.h
++++ b/include/dt-bindings/clock/rk2928-cru.h
+@@ -21,12 +21,14 @@
+ #define SCLK_SARADC		72
+ #define SCLK_OTGPHY0		73
+ #define SCLK_OTGPHY1		74
++#define SCLK_CIF_OUT		76
+ #define DCLK_LCDC		75
+ 
+ /* aclk gates */
+ #define ACLK_PERI		192
+ #define ACLK_DMAC2		193
+ #define ACLK_LCDC		194
++#define ACLK_CIF		195
+ 
+ /* pclk gates */
+ #define PCLK_PERI		320
+@@ -56,6 +58,8 @@
+ #define HCLK_OTG0		452
+ #define HCLK_OTG1		453
+ #define HCLK_LCDC		454
++#define HCLK_CIF		455
++#define PCLKIN_CIF		456
+ #define HCLK_NANDC		460
+ 
+ #define CLK_NR_CLKS		(HCLK_NANDC + 1)
+@@ -72,5 +76,6 @@
+ #define SRST_SDMMC		81
+ #define SRST_SDIO		82
+ #define SRST_EMMC		83
++#define SRST_CIF		110
+ 
+ #endif
+-- 
+2.43.0
+

@@ -1,0 +1,214 @@
+From f5505ad08026d2a6ea41fb7dc687a3b36d164ab3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 16:21:57 +0000
+Subject: [PATCH] mtd: rawnand: rockchip: bring the BCH engine back after a
+ failed step
+
+On the RK2928 a step that can not be corrected leaves the BCH engine in a
+bad state: the corrections of the next steps go to wrong places, but they
+are reported as corrected. A page with bit errors that is read after a
+failed one, or the same page read again with read-retry, comes back with
+up to 450 wrong bits and no error.
+
+Tried on a GoClever R104: the reset bits of FLCTL and BCHCTL, powering the
+BCH engine down and reading without DMA through the SRAM do not help. A
+step without any bit error ends the bad state every time. So decode one
+after a failed page: 0xff from the bus with no chip selected, which is a
+valid code word in the 40 bit mode, or else a page known to have such a
+step. Until that has worked, steps with corrections count as failed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../mtd/nand/raw/rockchip-nand-controller.c   | 113 +++++++++++++++++-
+ 1 file changed, 112 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/nand/raw/rockchip-nand-controller.c b/drivers/mtd/nand/raw/rockchip-nand-controller.c
+index a16fabd36..5a37e84ac 100644
+--- a/drivers/mtd/nand/raw/rockchip-nand-controller.c
++++ b/drivers/mtd/nand/raw/rockchip-nand-controller.c
+@@ -52,6 +52,7 @@
+ #define   FLCTL_XFER_READY		BIT(20)
+ #define   FLCTL_XFER_SECTOR		(22)
+ #define   FLCTL_TOG_FIX			BIT(29)
++#define   FLCTL_V6_ONE_STEP		(BIT(5) | BIT(3))
+ 
+ #define   BCHCTL_BANK_M			(7 << 5)
+ #define   BCHCTL_BANK			(5)
+@@ -165,6 +166,13 @@ struct rk_nfc_nand_chip {
+ 	/* Pages read outside the boot blocks, erased ones not counted */
+ 	u32 pages_plain;
+ 	u32 pages_scrambled;
++	/* A page that has a step without bit errors, or -1, and how to read it */
++	int clean_page;
++	bool clean_scrambled;
++	/* How the BCH engine was brought back after failed steps */
++	u32 flush_bus;
++	u32 flush_page;
++	u32 flush_failed;
+ 
+ 	u8 nsels;
+ 	u8 sels[];
+@@ -198,6 +206,9 @@ struct rk_nfc {
+ 
+ 	unsigned long assigned_cs;
+ 
++	/* NFC v6: a step has failed, the next corrections would be wrong */
++	bool bch_dirty;
++
+ 	/* Read only build: the chip takes parameter bytes, not data */
+ 	bool param_mode;
+ };
+@@ -708,6 +719,78 @@ static int rk_nfc_wait_for_xfer_done(struct rk_nfc *nfc)
+ 					 10, NFC_TIMEOUT);
+ }
+ 
++static bool flush_by_page;
++module_param(flush_by_page, bool, 0644);
++MODULE_PARM_DESC(flush_by_page, "NFC v6: bring the BCH engine back with a good page only");
++
++/*
++ * One ECC step through the SRAM of the controller, only the BCH status is of
++ * interest. True if the step had no bit errors at all.
++ */
++static bool rk_nfc_v6_clean_step(struct rk_nfc *nfc)
++{
++	const struct ecc_cnt_status *st = &nfc->cfg->ecc0;
++	u32 reg = FLCTL_ACORRECT | FLCTL_V6_ONE_STEP;
++	u32 bch_st;
++
++	writel(0, nfc->regs + nfc->cfg->dma_cfg_off);
++	writel(reg, nfc->regs + nfc->cfg->flctl_off);
++	writel(reg | FLCTL_XFER_ST, nfc->regs + nfc->cfg->flctl_off);
++	if (rk_nfc_wait_for_xfer_done(nfc))
++		return false;
++
++	bch_st = readl(nfc->regs + nfc->cfg->bch_st_off);
++	return !(bch_st & BIT(st->err_flag_bit)) && !ECC_ERR_CNT(bch_st, *st);
++}
++
++/*
++ * After a step that could not be corrected, the BCH engine of the RK2928 puts
++ * the corrections of the following steps in wrong places and still reports
++ * them as corrected. Only a step without any bit error ends this, neither the
++ * reset bits of FLCTL and BCHCTL nor reading without DMA do.
++ *
++ * In the 40 bit mode a step of 0xff is a valid code word. So read one from the
++ * bus with no chip selected, the pull-ups give 0xff. If that does not work,
++ * read a page that is known to have a step without errors.
++ */
++static void rk_nfc_v6_bch_flush(struct nand_chip *chip)
++{
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++	struct rk_nfc_nand_chip *rknand = rk_nfc_to_rknand(chip);
++	u32 fmctl = readl_relaxed(nfc->regs + NFC_FMCTL);
++	u32 ecc = nfc->cur_ecc;
++	int i;
++
++	if (rk_nfc_hw_ecc_setup(chip, 40))
++		return;
++
++	if (!flush_by_page) {
++		writel(fmctl & ~FMCTL_CE_SEL_M, nfc->regs + NFC_FMCTL);
++		if (rk_nfc_v6_clean_step(nfc))
++			nfc->bch_dirty = false;
++		writel(fmctl, nfc->regs + NFC_FMCTL);
++	}
++
++	if (!nfc->bch_dirty) {
++		rknand->flush_bus++;
++	} else if (rknand->clean_page >= 0 &&
++		   !nand_read_page_op(chip, rknand->clean_page, 0, NULL, 0)) {
++		if (rknand->clean_scrambled)
++			rk_nfc_randmz_on(chip, rknand->clean_page);
++		for (i = 0; i < chip->ecc.steps && nfc->bch_dirty; i++)
++			if (rk_nfc_v6_clean_step(nfc))
++				nfc->bch_dirty = false;
++		rk_nfc_randmz_off(nfc);
++		if (!nfc->bch_dirty)
++			rknand->flush_page++;
++	}
++
++	if (nfc->bch_dirty)
++		rknand->flush_failed++;
++
++	rk_nfc_hw_ecc_setup(chip, ecc);
++}
++
+ #ifdef CONFIG_MTD_NAND_ROCKCHIP_RDONLY
+ static int rk_nfc_write_page_raw(struct nand_chip *chip, const u8 *buf,
+ 				 int oob_on, int page)
+@@ -1041,10 +1124,14 @@ static int rk_nfc_do_read_page(struct nand_chip *chip, u8 *buf, int page,
+ 	dma_addr_t dma_data, dma_oob;
+ 	int ret = 0, i, cnt, boot_rom_mode = 0;
+ 	int max_bitflips = 0, bch_st, ecc_fail = 0;
+-	bool erased = false;
++	bool erased = false, clean = false;
+ 	u8 *oob;
+ 	u32 tmp;
+ 
++	/* The flush after the last failed page did not work, try again */
++	if (nfc->bch_dirty)
++		rk_nfc_v6_bch_flush(chip);
++
+ 	nand_read_page_op(chip, page, 0, NULL, 0);
+ 
+ 	dma_data = dma_map_single(nfc->dev, nfc->page_buf,
+@@ -1129,10 +1216,19 @@ static int rk_nfc_do_read_page(struct nand_chip *chip, u8 *buf, int page,
+ 		if (bch_st & BIT(st->err_flag_bit)) {
+ 			/* May be an erased step, checked below */
+ 			ecc_fail |= BIT(i);
++			nfc->bch_dirty = nfc->cfg->type == NFC_V6;
+ 			continue;
+ 		}
+ 
+ 		cnt = ECC_ERR_CNT(bch_st, *st);
++		if (!cnt) {
++			nfc->bch_dirty = false;
++			clean = true;
++		} else if (nfc->bch_dirty) {
++			/* Reported as corrected, but the data is wrong */
++			ecc_fail |= BIT(i);
++			continue;
++		}
+ 		mtd->ecc_stats.corrected += cnt;
+ 		max_bitflips = max_t(u32, max_bitflips, cnt);
+ 	}
+@@ -1160,6 +1256,14 @@ static int rk_nfc_do_read_page(struct nand_chip *chip, u8 *buf, int page,
+ 	if (buf)
+ 		memcpy(buf, nfc->page_buf, mtd->writesize);
+ 
++	/* The page is no longer in the chip's register after this */
++	if (nfc->bch_dirty) {
++		rk_nfc_v6_bch_flush(chip);
++	} else if (clean && !boot_rom_mode) {
++		rknand->clean_page = page;
++		rknand->clean_scrambled = scrambled;
++	}
++
+ 	if (!erased && !ecc_fail && !boot_rom_mode)
+ 		(*(scrambled ? &rknand->pages_scrambled : &rknand->pages_plain))++;
+ 
+@@ -1489,6 +1593,7 @@ static int rk_nfc_nand_chip_init(struct device *dev, struct rk_nfc *nfc,
+ 		return -ENOMEM;
+ 
+ 	rknand->nsels = nsels;
++	rknand->clean_page = -1;
+ 	for (i = 0; i < nsels; i++) {
+ 		ret = of_property_read_u32_index(np, "reg", i, &tmp);
+ 		if (ret) {
+@@ -1554,6 +1659,12 @@ static int rk_nfc_nand_chip_init(struct device *dev, struct rk_nfc *nfc,
+ 				   &rknand->pages_scrambled);
+ 		debugfs_create_u32("pages_plain", 0444, mtd->dbg.dfs_dir,
+ 				   &rknand->pages_plain);
++		debugfs_create_u32("bch_flush_bus", 0444, mtd->dbg.dfs_dir,
++				   &rknand->flush_bus);
++		debugfs_create_u32("bch_flush_page", 0444, mtd->dbg.dfs_dir,
++				   &rknand->flush_page);
++		debugfs_create_u32("bch_flush_failed", 0444, mtd->dbg.dfs_dir,
++				   &rknand->flush_failed);
+ 	}
+ 
+ 	list_add_tail(&rknand->node, &nfc->chips);
+-- 
+2.43.0
+

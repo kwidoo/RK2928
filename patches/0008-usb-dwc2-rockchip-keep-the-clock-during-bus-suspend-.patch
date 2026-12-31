@@ -1,0 +1,98 @@
+From 6a455f38af81332bfbb13b1094860c93aa197fad Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 19:38:03 +0000
+Subject: [PATCH] usb: dwc2: rockchip: keep the clock during bus suspend; R104:
+ Wi-Fi supply before the PHY
+
+First board run: the port saw the RTL8188CUS but could not enable it. The
+root hub was suspended with clock gating before the module had started.
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts |  5 +++--
+ drivers/phy/rockchip/phy-rk2928-usb.c      | 17 +++++++++++++++++
+ drivers/usb/dwc2/params.c                  |  2 ++
+ 3 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index 30e29ef2f..d215bb90c 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -12,7 +12,7 @@ / {
+ 	compatible = "goclever,r104", "rockchip,rk2928";
+ 
+ 	chosen {
+-		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 ignore_loglevel clk_ignore_unused rdinit=/init";
++		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 ignore_loglevel clk_ignore_unused usbcore.autosuspend=-1 rdinit=/init";
+ 		stdout-path = "serial2:115200n8";
+ 	};
+ 
+@@ -56,10 +56,11 @@ &sdmmc {
+ };
+ 
+ &usb_host {
+-	vbus-supply = <&vcc_wifi>;
+ 	status = "okay";
+ };
+ 
++/* The supply comes first, then the PHY: the order of the 3.0 kernel */
+ &usb_host_phy {
++	phy-supply = <&vcc_wifi>;
+ 	status = "okay";
+ };
+diff --git a/drivers/phy/rockchip/phy-rk2928-usb.c b/drivers/phy/rockchip/phy-rk2928-usb.c
+index 4076b89b3..8fdc4db19 100644
+--- a/drivers/phy/rockchip/phy-rk2928-usb.c
++++ b/drivers/phy/rockchip/phy-rk2928-usb.c
+@@ -26,6 +26,14 @@
+ #define  UOC1_CON5_SOFT_OFF	0x00010000
+ #define  UOC1_CON5_SUSPEND	0x01ff01d5
+ 
++/* bring-up aids, both can be changed before the controller is bound again */
++static bool skip_reset;
++module_param(skip_reset, bool, 0644);
++MODULE_PARM_DESC(skip_reset, "Do not reset the port after PHY power up");
++static uint supply_ms = 1000;
++module_param(supply_ms, uint, 0644);
++MODULE_PARM_DESC(supply_ms, "Time between phy-supply and PHY power up");
++
+ struct rk2928_usb_phy {
+ 	struct regmap *grf;
+ 	struct clk *clk;
+@@ -37,6 +45,12 @@ static int rk2928_usb_phy_power_on(struct phy *phy)
+ 	struct rk2928_usb_phy *p = phy_get_drvdata(phy);
+ 	int ret;
+ 
++	/*
++	 * The device is soldered to the port. As in the 3.0 kernel it gets its
++	 * supply (phy-supply) about a second before the port is started.
++	 */
++	msleep(supply_ms);
++
+ 	ret = clk_prepare_enable(p->clk);
+ 	if (ret)
+ 		return ret;
+@@ -46,6 +60,9 @@ static int rk2928_usb_phy_power_on(struct phy *phy)
+ 	regmap_write(p->grf, UOC1_CON0, UOC1_CON0_SIDDQ_OFF);
+ 	usleep_range(5000, 6000);
+ 
++	if (skip_reset)
++		return 0;
++
+ 	ret = reset_control_assert(p->rst);
+ 	if (!ret) {
+ 		udelay(10);
+diff --git a/drivers/usb/dwc2/params.c b/drivers/usb/dwc2/params.c
+index 8eab5f38b..7803f8f17 100644
+--- a/drivers/usb/dwc2/params.c
++++ b/drivers/usb/dwc2/params.c
+@@ -113,6 +113,8 @@ static void dwc2_set_rk_params(struct dwc2_hsotg *hsotg)
+ 	p->ahbcfg = GAHBCFG_HBSTLEN_INCR16 <<
+ 		GAHBCFG_HBSTLEN_SHIFT;
+ 	p->power_down = DWC2_POWER_DOWN_PARAM_NONE;
++	/* the PHY clock must keep running while the root hub is suspended */
++	p->no_clock_gating = true;
+ }
+ 
+ static void dwc2_set_ltq_params(struct dwc2_hsotg *hsotg)
+-- 
+2.43.0
+

@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * GoClever R104 (MIDC410, RK2928, 1 GiB DDR3), stages 1 and 2:
+ * serial console, initramfs in RAM, SD card. USB host for the internal Wi-Fi.
+ * LVDS panel 1024x600 with a PWM backlight.
+ */
+
+/dts-v1/;
+#include <dt-bindings/input/input.h>
+#include "rk2928.dtsi"
+
+/ {
+	model = "GoClever R104";
+	compatible = "goclever,r104", "rockchip,rk2928";
+
+	chosen {
+		bootargs = "earlycon=uart8250,mmio32,0x20068000 console=tty0 console=ttyS2,115200n8 ignore_loglevel clk_ignore_unused usbcore.autosuspend=-1 rdinit=/init";
+		stdout-path = "serial2:115200n8";
+	};
+
+	/* The loader passes no ATAG_MEM; size is from the DDR init log. */
+	memory@60000000 {
+		device_type = "memory";
+		reg = <0x60000000 0x40000000>;
+	};
+
+	/*
+	 * PWM0 is active low and the PWM block cannot invert, so the levels go
+	 * down: 255 is dark. 3.0 uses the same 1 kHz and never less than 50/255.
+	 */
+	backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm0 0 1000000>;
+		brightness-levels = <255 205 180 155 128 100 75 50 25 0>;
+		default-brightness-level = <4>;
+		enable-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
+		post-pwm-on-delay-ms = <30>;
+		/* duty 0 is full brightness here: let the converter stop before the PWM does */
+		pwm-off-delay-ms = <100>;
+		/* without a working battery the tablet died when this was switched off */
+		goclever,keep-on;
+	};
+
+	/* reports only, the PMIC charges on its own */
+	battery {
+		compatible = "goclever,r104-battery";
+		io-channels = <&saradc 0>;
+		io-channel-names = "battery";
+		charger-detect-gpios = <&gpio1 RK_PB4 GPIO_ACTIVE_LOW>;
+		active-semi,pmic = <&act8931>;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		power {
+			label = "power";
+			linux,code = <KEY_POWER>;
+			gpios = <&gpio0 RK_PD1 GPIO_ACTIVE_LOW>;
+			debounce-interval = <10>;
+		};
+	};
+
+	/* vendor ADC values 1, 512, 760 of 1024; released: above 949 */
+	adc-keys {
+		compatible = "adc-keys";
+		io-channels = <&saradc 1>;
+		io-channel-names = "buttons";
+		keyup-threshold-microvolt = <3100000>;
+		poll-interval = <100>;
+
+		button-down {
+			label = "volume down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			press-threshold-microvolt = <3000>;
+		};
+
+		button-up {
+			label = "volume up";
+			linux,code = <KEY_VOLUMEUP>;
+			press-threshold-microvolt = <1550000>;
+		};
+
+		button-back {
+			label = "back";
+			linux,code = <KEY_BACK>;
+			press-threshold-microvolt = <2301000>;
+		};
+	};
+
+	/* RTL8188CUS on the USB host port, switched by rk29sdk_wifi_power() in 3.0 */
+	vcc_wifi: regulator-vcc-wifi {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_wifi";
+		gpio = <&gpio3 RK_PD3 GPIO_ACTIVE_LOW>;
+		startup-delay-us = <100000>;
+		off-on-delay-us = <200000>;
+	};
+};
+
+/*
+ * No pinctrl here on purpose. The loader routes the UART through
+ * GRF 0x200080d0 bits 3:0, the SDK names GPIO2_C6/C7 instead. The pad is not
+ * confirmed, so the setting left by the loader must not be changed.
+ */
+&uart2 {
+	status = "okay";
+};
+
+/*
+ * The slot is wired and powered as the 3.0 kernel left it. The card detect pin
+ * and the card supply are not known, so the card is described as fixed. The
+ * 3.0 kernel runs the same card at 37.125 MHz, high speed, 4 bits.
+ */
+&sdmmc {
+	cap-sd-highspeed;
+	max-frequency = <37125000>;
+	non-removable;
+	no-sdio;
+	no-mmc;
+	status = "okay";
+};
+
+/*
+ * Hynix, ID ad de 94 da 74, 8 GiB. It holds the loader, the 3.0 kernel and data in the
+ * format of Rockchip's own translation layer: nothing here may write to it. Build only with
+ * CONFIG_MTD_NAND_ROCKCHIP_RDONLY for this board. No nand-on-flash-bbt, no partitions.
+ * The first 12 blocks are for the boot ROM: 24 bit ECC, no scrambler (vendor ID block).
+ */
+&nfc {
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;
+		label = "r104-nand";
+		nand-ecc-mode = "hw";
+		nand-ecc-strength = <40>;
+		nand-ecc-step-size = <1024>;
+		nand-is-boot-medium;
+		rockchip,boot-blks = <12>;
+		rockchip,boot-ecc-strength = <24>;
+	};
+};
+
+/* Panel mode and polarities as in set_lcd_info() of the factory 3.0 kernel */
+&lcdc {
+	enable-gpios = <&gpio3 RK_PD2 GPIO_ACTIVE_LOW>;
+	rockchip,lvds-format = <1>;
+	width-mm = <202>;
+	height-mm = <152>;
+	status = "okay";
+
+	panel-timing {
+		clock-frequency = <75000000>;
+		hactive = <1024>;
+		hback-porch = <100>;
+		hfront-porch = <210>;
+		hsync-len = <10>;
+		vactive = <600>;
+		vback-porch = <10>;
+		vfront-porch = <18>;
+		vsync-len = <10>;
+		hsync-active = <0>;
+		vsync-active = <0>;
+		de-active = <1>;
+		pixelclk-active = <0>;
+	};
+};
+
+&pwm0 {
+	status = "okay";
+};
+
+/*
+ * FocalTech FT5406, vendor ID 0x79. Address, pins and the falling edge come from the
+ * factory kernel (board table 0xc0429104, platform data 0xc0cb0a9c). The panel
+ * reports the 600 line axis first, the 3.0 driver swaps the two as well.
+ * The supply is not switchable as far as known, it stays on after 3.0.
+ */
+&i2c2 {
+	clock-frequency = <100000>;
+	status = "okay";
+
+	touchscreen@38 {
+		compatible = "edt,edt-ft5406";
+		reg = <0x38>;
+		interrupt-parent = <&gpio3>;
+		interrupts = <RK_PC7 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_pins>;
+		reset-gpios = <&gpio3 RK_PC3 GPIO_ACTIVE_LOW>;
+		/* sizes before the swap */
+		touchscreen-size-x = <600>;
+		touchscreen-size-y = <1024>;
+		touchscreen-swapped-x-y;
+	};
+};
+
+&pinctrl {
+	touch {
+		touch_pins: touch-pins {
+			rockchip,pins = <3 RK_PC3 RK_FUNC_GPIO &pcfg_pull_default>,
+					<3 RK_PC7 RK_FUNC_GPIO &pcfg_pull_default>;
+		};
+	};
+};
+
+&usb_host {
+	status = "okay";
+};
+
+/* The supply comes first, then the PHY: the order of the 3.0 kernel */
+&usb_host_phy {
+	phy-supply = <&vcc_wifi>;
+	status = "okay";
+};
+
+&i2c0 {
+	clock-frequency = <100000>;
+	status = "okay";
+
+	/*
+	 * The driver for "act8931" can read voltages but has no operation that
+	 * changes them. Do not add limits here before the rails are measured.
+	 */
+	act8931: pmic@5b {
+		compatible = "active-semi,act8931";
+		reg = <0x5b>;
+		power-hold-gpios = <&gpio1 RK_PA1 GPIO_ACTIVE_HIGH>;
+		charger-detect-gpios = <&gpio1 RK_PB4 GPIO_ACTIVE_LOW>;
+
+		regulators {
+			DCDC_REG1 {
+				regulator-name = "vcc_io";
+				regulator-always-on;
+			};
+			DCDC_REG2 {
+				regulator-name = "vcc_ddr";
+				regulator-always-on;
+			};
+			DCDC_REG3 {
+				regulator-name = "vdd_arm";
+				regulator-always-on;
+			};
+			LDO_REG1 {
+				regulator-name = "vcc28_cif";
+				regulator-always-on;
+			};
+			LDO_REG2 {
+				regulator-name = "vcc18_cif";
+				regulator-always-on;
+			};
+			vcca_30: LDO_REG3 {
+				regulator-name = "vcca_30";
+				regulator-always-on;
+			};
+			LDO_REG4 {
+				regulator-name = "vcc_lcd";
+				regulator-always-on;
+			};
+		};
+	};
+};
+
+/* VREF is taken to be vcca_30, see the report of the power stage */
+&saradc {
+	vref-supply = <&vcca_30>;
+	status = "okay";
+};
+
+/*
+ * Front camera: GalaxyCore GC0308, 640x480. I2C1 address, power down pin and
+ * polarities come from the factory kernel (board tables 0xc0cadb60, 0xc0caea38,
+ * bus flags 0xc092d890). The rear camera variants of that table share GPIO3_B3
+ * and never answered on this board, so the pin is left alone.
+ * Both camera rails (ACT8931 LDO1 2.8 V, LDO2 1.8 V) stay on after 3.0.
+ */
+&cif {
+	status = "okay";
+
+	port {
+		cif_in: endpoint {
+			remote-endpoint = <&gc0308_out>;
+			bus-width = <8>;
+			hsync-active = <1>;
+			vsync-active = <0>;
+			pclk-sample = <1>;
+		};
+	};
+};
+
+&i2c1 {
+	clock-frequency = <100000>;
+	status = "okay";
+
+	camera@21 {
+		compatible = "galaxycore,gc0308";
+		reg = <0x21>;
+		clocks = <&cru SCLK_CIF_OUT>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_pins>;
+		powerdown-gpios = <&gpio3 RK_PD7 GPIO_ACTIVE_HIGH>;
+
+		port {
+			gc0308_out: endpoint {
+				remote-endpoint = <&cif_in>;
+				bus-width = <8>;
+				hsync-active = <1>;
+				vsync-active = <0>;
+				pclk-sample = <1>;
+			};
+		};
+	};
+};
+
+&pinctrl {
+	camera {
+		cam_pins: cam-pins {
+			rockchip,pins = <3 RK_PD7 RK_FUNC_GPIO &pcfg_pull_default>;
+		};
+	};
+};
