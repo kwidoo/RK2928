@@ -1,0 +1,120 @@
+
+R104-RAMBOOT: old kernel stopped, copying
+R104-RAMBOOT: image verified, jump
+Uncompressing Linux... done, booting the kernel.
+[    0.000000] Booting Linux on physical CPU 0x0
+[    0.000000] Linux version 6.1.197-r104-stage0 (r104@stage0) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+[    0.000000] CPU: ARMv7 Processor [413fc090] revision 0 (ARMv7), cr=10c53c7d
+[    0.000000] CPU: PIPT / VIPT nonaliasing data cache, VIPT aliasing instruction cache
+[    0.000000] OF: fdt: Machine model: GoClever R104
+[    0.000000] earlycon: uart8250 at MMIO32 0x20068000 (options '')
+[    0.000000] printk: bootconsole [uart8250] enabled
+[    0.000000] printk: debug: skip boot console de-registration.
+[    0.000000] printk: debug: ignoring loglevel setting.
+[    0.000000] Memory policy: Data cache writeback
+[    0.000000] Ignoring RAM at 0x90000000-0xa0000000
+[    0.000000] Consider using a HIGHMEM enabled kernel.
+[    0.000000] Zone ranges:
+[    0.000000]   Normal   [mem 0x0000000060000000-0x000000008fffffff]
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000060000000-0x000000008fffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000060000000-0x000000008fffffff]
+[    0.000000] CPU: All CPU(s) started in SVC mode.
+[    0.000000] pcpu-alloc: s0 r0 d32768 u32768 alloc=1*32768
+[    0.000000] pcpu-alloc: [0] 0 
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 195072
+[    0.000000] Kernel command line: earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 keep_bootcon ignore_loglevel rdinit=/init
+[    0.000000] Dentry cache hash table entries: 131072 (order: 7, 524288 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] Memory: 775688K/786432K available (1659K kernel code, 485K rwdata, 360K rodata, 1004K init, 170K bss, 10744K reserved, 0K cma-reserved)
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] NR_IRQS: 16, nr_irqs: 16, preallocated irqs: 16
+[    0.000000] clocksource: timer: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 79635851949 ns
+[    0.000001] sched_clock: 32 bits at 24MHz, resolution 41ns, wraps every 89478484971ns
+[    0.008178] Switching to timer-based delay loop, resolution 41ns
+[    0.014523] Calibrating delay loop (skipped), value calculated using timer frequency.. 48.00 BogoMIPS (lpj=240000)
+[    0.025366] CPU: Testing write buffer coherency: ok
+[    0.030536] Spectre V2: workarounds disabled by configuration
+[    0.036547] pid_max: default: 4096 minimum: 301
+[    0.041408] Mount-cache hash table entries: 2048 (order: 1, 8192 bytes, linear)
+[    0.049057] Mountpoint-cache hash table entries: 2048 (order: 1, 8192 bytes, linear)
+[    0.058324] Setting up static identity map for 0x60008280 - 0x600082bc
+[    0.065731] devtmpfs: initialized
+[    0.069825] VFP support v0.3: implementor 41 architecture 3 part 30 variant 9 rev 4
+[    0.077990] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    0.088291] futex hash table entries: 16 (order: 0, 192 bytes, linear)
+[    0.095142] pinctrl core: initialized pinctrl subsystem
+[    0.101533] DMA: preallocated 256 KiB pool for atomic coherent allocations
+[    0.111481] clocksource: Switched to clocksource timer
+[    0.131614] workingset: timestamp_bits=30 max_order=18 bucket_order=0
+[    0.145344] Serial: 8250/16550 driver, 3 ports, IRQ sharing disabled
+[    0.172454] printk: console [ttyS2] disabled
+[    0.176981] 20068000.serial: ttyS2 at MMIO 0x20068000 (irq = 17, base_baud = 1500000) is a 16550A
+[    0.186311] printk: console [ttyS2] enabled
+[    0.186311] printk: console [ttyS2] enabled
+[    0.212492] clk: Disabling unused clocks
+[    0.212492] clk: Disabling unused clocks
+[    0.225474] Freeing unused kernel image (initmem) memory: 1004K
+[    0.225474] Freeing unused kernel image (initmem) memory: 1004K
+[    0.237624] Kernel memory protection not selected by kernel config.
+[    0.237624] Kernel memory protection not selected by kernel config.
+[    0.250470] Run /init as init process
+[    0.250470] Run /init as init process
+[    0.257978]   with arguments:
+[    0.257978]   with arguments:
+[    0.264058]     /init
+[    0.264058]     /init
+[    0.268697]   with environment:
+[    0.268697]   with environment:
+[    0.275133]     HOME=/
+[    0.275133]     HOME=/
+[    0.279951]     TERM=linux
+[    0.279951]     TERM=linux
+R104-STAGE0: init started
+Linux (none) 6.1.197-r104-stage0 #1 2026-12-30 00:00:00 UTC armv7l GNU/Linux
+--- cmdline
+earlycon=uart8250,mmio32,0x20068000 console=ttyS2,115200n8 keep_bootcon ignore_loglevel rdinit=/init
+--- model
+GoClever R104
+--- iomem
+20068000-2006801f : serial
+60000000-8fffffff : System RAM
+  60008000-60210fff : Kernel code
+  6030c000-603afe27 : Kernel data
+--- interrupts, 5 s apart
+           CPU0       
+ 16:         34 GIC-0  60 Level     timer
+ 17:         14 GIC-0  54 Level     ttyS2
+Err:          0
+0
+5
+           CPU0       
+ 16:        535 GIC-0  60 Level     timer
+ 17:         37 GIC-0  54 Level     ttyS2
+Err:          0
+--- clocksource
+timer
+--- block devices (must be empty)
+R104-STAGE0: OK, shell on console
+
+
+BusyBox v1.36.1 (Ubuntu 1:1.36.1-6ubuntu3) built-in shell (ash)
+Enter 'help' for a list of built-in commands.
+
+~ # uname -a
+Linux (none) 6.1.197-r104-stage0 #1 2026-12-30 00:00:00 UTC armv7l GNU/Linux
+~ # cat /proc/uptime
+10.09 9.79
+~ # sleep 10
+~ # cat /proc/uptime
+23.80 23.49
+~ # cat /proc/interrupts
+           CPU0       
+ 16:       2553 GIC-0  60 Level     timer
+ 17:         96 GIC-0  54 Level     ttyS2
+Err:          0
+~ # echo R104-SHELL-$((40+2))
+R104-SHELL-42
+~ # 
