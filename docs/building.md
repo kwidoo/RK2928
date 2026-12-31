@@ -10,7 +10,7 @@ sh kernel/docker-build.sh        # the result goes to out/
 
 ## By hand
 
-You need `arm-linux-gnueabihf-gcc` with the armhf C library, `flex`, `bison`, `bc`, `cpio`, `perl` and `python3`. `fetch-busybox.sh` also needs `ar` and `zstd`.
+You need `arm-linux-gnueabihf-gcc` with the armhf C library, `flex`, `bison`, the OpenSSL headers (`libssl-dev`), `bc`, `cpio`, `perl` and `python3`. `fetch-busybox.sh` also needs `ar` and `zstd`.
 
 ```sh
 git clone --depth 1 -b v6.1.197 https://github.com/gregkh/linux && cd linux

@@ -6,7 +6,7 @@ set -eu
 D=$(cd "$(dirname "$0")/.." && pwd); O=${1:-$D/out}; mkdir -p "$O"; O=$(cd "$O" && pwd)
 docker run --rm -e STAGE="${STAGE:-6}" -v rk2928-linux61:/w -v "$D":/kit:ro -v "$O":/res debian:bookworm sh -euc '
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends build-essential gcc-arm-linux-gnueabihf libc6-dev-armhf-cross flex bison bc cpio kmod python3 perl curl ca-certificates patch xz-utils zstd rsync >/dev/null
+apt-get install -y -qq --no-install-recommends build-essential gcc-arm-linux-gnueabihf libc6-dev-armhf-cross flex bison libssl-dev bc cpio kmod python3 perl curl ca-certificates patch xz-utils zstd rsync >/dev/null
 cd /w
 [ -f linux.tar.gz ] || { curl -fsSL https://github.com/gregkh/linux/archive/711867e49b17461b56324210dc09b65cd7417bb8.tar.gz -o t.gz && mv t.gz linux.tar.gz; }
 rm -rf src out; mkdir src; tar xzf linux.tar.gz -C src --strip-components=1
