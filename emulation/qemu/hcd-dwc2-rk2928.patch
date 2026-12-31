@@ -1,0 +1,113 @@
+--- a/hw/usb/hcd-dwc2.c
++++ b/hw/usb/hcd-dwc2.c
+@@ -41,6 +41,7 @@
+ #include "qemu/log.h"
+ #include "qemu/error-report.h"
+ #include "qemu/main-loop.h"
++#include "sysemu/runstate.h"
+ #include "hw/qdev-properties.h"
+ 
+ #define USB_HZ_FS       12000000
+@@ -697,6 +698,45 @@
+     return val;
+ }
+ 
++/*
++ * RK2928_IDDIG_MS=n: after a core soft reset the port power is gone and the
++ * core reports device mode until the ID filter has settled (n ms), then it
++ * goes back to host mode; RK2928_IDDIG_IRQ=1 adds the ID change interrupt.
++ */
++static QEMUTimer *iddig_timer;
++
++static void dwc2_iddig_done(void *opaque)
++{
++    DWC2State *s = opaque;
++
++    s->gintsts |= GINTSTS_CURMODE_HOST;
++    if (getenv("RK2928_IDDIG_IRQ")) {
++        dwc2_raise_global_irq(s, GINTSTS_CONIDSTSCHNG);
++    }
++    dwc2_update_irq(s);
++}
++
++static void dwc2_soft_reset(DWC2State *s)
++{
++    const char *e = getenv("RK2928_IDDIG_MS");
++
++    if (!e) {
++        return;
++    }
++    if (!iddig_timer) {
++        iddig_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, dwc2_iddig_done, s);
++    }
++    s->ghwcfg4 = 0x09f04060;
++    s->hprt0 &= ~(HPRT0_PWR | HPRT0_ENA | HPRT0_CONNSTS | HPRT0_CONNDET);
++    s->gusbcfg &= ~GUSBCFG_TOUTCAL_MASK;
++    s->gintmsk = 0;
++    s->gahbcfg = 0;
++    s->gintsts &= ~GINTSTS_CURMODE_HOST;
++    dwc2_update_irq(s);
++    timer_mod(iddig_timer,
++              qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + atoi(e));
++}
++
+ static void dwc2_glbreg_write(void *ptr, hwaddr addr, int index, uint64_t val,
+                               unsigned size)
+ {
+@@ -761,6 +801,7 @@
+                           __func__);
+         }
+         if (!(old & GRSTCTL_CSFTRST) && (val & GRSTCTL_CSFTRST)) {
++                dwc2_soft_reset(s);
+                 /* TODO - core soft reset */
+             qemu_log_mask(LOG_UNIMP, "%s: Core soft reset not implemented\n",
+                           __func__);
+@@ -929,6 +970,11 @@
+                 prst = 1;
+             }
+         }
++        /* a device that stayed attached over a core reset is seen again */
++        if (getenv("RK2928_IDDIG_MS") && (val & HPRT0_PWR) &&
++            !(val & HPRT0_CONNSTS) && dev && dev->attached) {
++            val |= HPRT0_CONNSTS | HPRT0_CONNDET;
++        }
+         if (val & (HPRT0_OVRCURRCHG | HPRT0_ENACHG | HPRT0_CONNDET)) {
+             iflg = 1;
+         } else {
+@@ -1099,10 +1145,26 @@
+     *mmio = val;
+ }
+ 
++/* set by the rk2928 machine: a register access with the bus clock off hangs the CPU on the SoC */
++bool (*dwc2_clock_off)(void);
++static bool dwc2_dead(const char *what, hwaddr addr)
++{
++    if (!dwc2_clock_off || !dwc2_clock_off()) {
++        return false;
++    }
++    qemu_log_mask(LOG_UNIMP, "R104: dwc2 %s +0x%x with hclk_otg1 OFF: the board would hang here\n", what, (unsigned)addr);
++    qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_PANIC);
++    return true;
++}
++
+ static uint64_t dwc2_hsotg_read(void *ptr, hwaddr addr, unsigned size)
+ {
+     uint64_t val;
+ 
++    if (dwc2_dead("read", addr)) {
++        return 0;
++    }
++
+     switch (addr) {
+     case HSOTG_REG(0x000) ... HSOTG_REG(0x0fc):
+         val = dwc2_glbreg_read(ptr, addr, (addr - HSOTG_REG(0x000)) >> 2, size);
+@@ -1137,6 +1199,9 @@
+ static void dwc2_hsotg_write(void *ptr, hwaddr addr, uint64_t val,
+                              unsigned size)
+ {
++    if (dwc2_dead("write", addr)) {
++        return;
++    }
+     switch (addr) {
+     case HSOTG_REG(0x000) ... HSOTG_REG(0x0fc):
+         dwc2_glbreg_write(ptr, addr, (addr - HSOTG_REG(0x000)) >> 2, val, size);
