@@ -1,0 +1,16 @@
+#!/bin/sh
+# Prints the power state of the R104. Reads only.
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+echo "--- PMIC registers (ACT8931)"
+R=/sys/kernel/debug/regmap/0-005b/registers
+[ -r $R ] && tr '\n' ' ' < $R && echo || echo "no ACT8931"
+echo "--- rails, uV"
+for r in /sys/class/regulator/regulator.*; do
+	[ -r $r/microvolts ] && echo "$(cat $r/name) $(cat $r/microvolts) $(cat $r/state 2>/dev/null)"
+done
+echo "--- battery"
+for s in /sys/class/power_supply/*; do sed 's/^POWER_SUPPLY_//' $s/uevent | tr '\n' ' '; echo; done
+D=/sys/bus/iio/devices/iio:device0
+echo "ADC raw: battery $(cat $D/in_voltage0_raw), keys $(cat $D/in_voltage1_raw), core $(cat $D/in_voltage3_raw), scale $(cat $D/in_voltage_scale)"
+echo "--- pins"; grep -E 'power|charger|wifi' /sys/kernel/debug/gpio
+echo "--- input"; grep ^N: /proc/bus/input/devices

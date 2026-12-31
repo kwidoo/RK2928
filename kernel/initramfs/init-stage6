@@ -1,0 +1,44 @@
+#!/bin/sh
+# Stage 6: Debian with camera, read only NAND, Wi-Fi, display, touchscreen and power from the SD card. The card stays read only, all changes go to RAM.
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+# The UART input may carry noise: never give it a shell without the pass phrase.
+stty -F /dev/ttyS2 -echo -isig -cread
+fail() {
+	echo "R104-STAGE6: STOP: $1"; dmesg | tail -20
+	stty -F /dev/ttyS2 cread
+	echo "R104-STAGE6: type r104-shell and Enter for a shell"
+	while read -r l; do [ "$l" = r104-shell ] && break; done < /dev/ttyS2
+	stty -F /dev/ttyS2 sane; while :; do setsid cttyhack sh || sh; done
+}
+echo "R104-STAGE6: init started"; uname -a
+# Colour bars for a few seconds: the first picture on the panel
+if [ -c /dev/fb0 ]; then
+	gzip -dc /stage5/r104/bars.raw.gz > /dev/fb0 && echo "R104-STAGE6: colour bars on the screen" > /dev/ttyS2
+	sleep 5; printf '\033[2J\033[H' > /dev/tty1
+else
+	echo "R104-STAGE6: no display (/dev/fb0), going on without it"
+fi
+D=/dev/mmcblk0
+i=0; while [ ! -b ${D}p2 ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
+[ -b ${D}p2 ] || fail "no SD card"
+[ "$(cat /sys/block/mmcblk0/ro)" = 1 ] || fail "the card is not read only"
+mkdir -p /card /ram /new
+mount -t ext4 -o ro,noload,noatime ${D}p2 /card || fail "cannot mount p2"
+[ -x /card/sbin/init ] || [ -L /card/sbin/init ] || fail "no Debian on p2"
+mount -t tmpfs -o mode=755,size=256m tmpfs /ram
+mkdir /ram/up /ram/work
+cp -a /stage5/. /ram/up/
+chmod 755 /ram/up /ram/up/etc /ram/up/r104
+mount -t overlay -o lowerdir=/card,upperdir=/ram/up,workdir=/ram/work overlay /new || fail "overlay"
+# No RTC driver yet: take the time of the last use of the card.
+t=$(stat -c %Y /card/var/log/wtmp 2>/dev/null) && [ "$t" -gt 1700000000 ] && date -s "@$t" > /dev/null
+echo "--- Debian $(cat /new/etc/debian_version), card read only, changes in RAM"
+mkdir -p /new/r104/card /new/r104/ram
+mount --move /card /new/r104/card; mount --move /ram /new/r104/ram
+mount --move /proc /new/proc; mount --move /sys /new/sys; mount --move /dev /new/dev
+echo "R104-STAGE6: starting Debian /sbin/init"
+exec switch_root -c /dev/console /new /sbin/init

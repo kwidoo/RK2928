@@ -1,0 +1,22 @@
+#!/bin/sh
+# Replaces rc.local of the card in RAM: no resize2fs, no backlight, only a report.
+exec > /dev/console 2>&1
+echo "R104-STAGE2: Debian reached rc.local, self-check"
+uname -a; cat /proc/uptime; echo "runlevel $(runlevel)"
+echo "--- mounts"; grep -E ' (/|/r104/card|/r104/ram|/tmp|/run) ' /proc/mounts; df -h / /r104/card
+echo "--- memory"; free -m
+echo "--- card: ro=$(cat /sys/block/mmcblk0/ro), sectors written $(awk '{print $7}' /sys/block/mmcblk0/stat)"
+echo test > /root/.r104-ram-test && [ ! -e /r104/card/root/.r104-ram-test ] && echo "write to / went to RAM only"
+echo "--- package files against dpkg checksums"
+cd /
+for p in libc6:armhf bash coreutils openssh-server udev perl-base; do
+	f=/var/lib/dpkg/info/$p.md5sums; [ -e "$f" ] || { echo "$p: no list"; continue; }
+	bad=$(md5sum -c "$f" 2>/dev/null | grep -v ': OK$' | grep -vc 'usr/share/\(doc\|man\|locale\)/')
+	echo "$p: $(wc -l < "$f") files, bad: $bad"
+done
+echo "--- ssh"; bash -c 'exec 3<>/dev/tcp/127.0.0.1/22 && head -1 <&3'
+echo "--- daemons"; ps -N --ppid 2 -o pid,comm | head -40
+dmesg | grep -iE 'refus|I/O error|Oops|BUG|WARNING|overrun|ext4|overlay' | tail -15
+echo "R104-STAGE2: OK, self-check finished"
+: > /run/r104-checked
+exit 0

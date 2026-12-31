@@ -1,0 +1,33 @@
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t debugfs debugfs /sys/kernel/debug
+echo "R104-STAGE1: init started"
+uname -a
+echo "--- clocks"
+cut -c1-75 /sys/kernel/debug/clk/clk_summary | grep -E 'apll|dpll|cpll|gpll|armclk|_cpu|_peri|timer|uart2|sdmmc'
+i=0; while [ ! -b /dev/mmcblk0 ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
+echo "--- SD after $i s"
+cat /sys/kernel/debug/mmc0/ios /proc/partitions
+D=/dev/mmcblk0
+if [ -b $D ]; then
+	echo "name $(cat /sys/block/mmcblk0/device/name) read-only: $(cat /sys/block/mmcblk0/ro)"
+	echo "--- 32 MiB read twice, the sums must match"
+	for i in 1 2; do
+		echo 3 > /proc/sys/vm/drop_caches
+		s=$(cut -d' ' -f1 /proc/uptime); m=$(dd if=$D bs=1M count=32 2>/dev/null | md5sum | cut -d' ' -f1)
+		echo "$m $s..$(cut -d' ' -f1 /proc/uptime) s"
+	done
+	mkdir -p /mnt
+	if mount -t ext4 -o ro,noload ${D}p2 /mnt; then
+		echo "--- p2 mounted read-only, no journal replay"
+		grep ' /mnt ' /proc/mounts; echo "Debian $(cat /mnt/etc/debian_version)"; df -h /mnt | tail -1
+		umount /mnt
+	fi
+fi
+echo "--- interrupts"; cat /proc/interrupts
+echo "R104-STAGE1: OK, shell on console"
+while :; do setsid cttyhack sh || sh; done

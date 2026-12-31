@@ -1,0 +1,12 @@
+dir /stage4 0755 0 0
+dir /stage4/etc 0755 0 0
+dir /stage4/r104 0755 0 0
+file /stage4/etc/fstab @HERE@/stage2/fstab 0644 0 0
+file /stage4/etc/inittab @HERE@/stage2/inittab 0644 0 0
+file /stage4/etc/modules @HERE@/stage2/modules 0644 0 0
+file /stage4/etc/rc.local @HERE@/stage4/rc.local 0755 0 0
+file /stage4/r104/quiet @HERE@/stage2/quiet 0755 0 0
+file /stage4/r104/gate @HERE@/stage4/gate 0755 0 0
+file /stage4/etc/securetty @HERE@/stage2/securetty 0644 0 0
+file /stage4/r104/bars.raw.gz @HERE@/stage4/bars.raw.gz 0644 0 0
+file /stage4/r104/screen @HERE@/stage4/screen 0755 0 0

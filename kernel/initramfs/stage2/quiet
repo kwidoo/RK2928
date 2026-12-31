@@ -1,0 +1,4 @@
+#!/bin/sh
+# quiet <command...>: init resets the console before every step, so switch the UART input off again, then run it
+stty -F /dev/ttyS2 -echo -isig -cread
+exec "$@"

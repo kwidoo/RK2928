@@ -1,0 +1,71 @@
+#!/bin/sh
+# Replaces rc.local of the card in RAM: only a report. Network names and keys are never printed.
+exec > /dev/console 2>&1
+W=wlan0; S=/sys/bus/usb/drivers
+addr() { ip -4 -o addr show dev $W 2>/dev/null | awk '{print $4}'; }
+wait_ip() {	# seconds
+	n=0; while [ $n -lt $1 ]; do [ -n "$(addr)" ] && return 0; sleep 1; n=$((n+1)); done; return 1
+}
+state() {
+	echo "$1: driver $(basename "$(readlink /sys/class/net/$W/device/driver)" 2>/dev/null), link $(cat /sys/class/net/$W/operstate 2>/dev/null || echo none), wpa $(wpa_cli -i $W status 2>/dev/null | sed -n 's/^wpa_state=//p'), address $(addr)"
+}
+echo "R104-POWER: Debian reached rc.local, self-check"
+uname -a; cat /proc/uptime; echo "runlevel $(runlevel)"
+echo "--- card: ro=$(cat /sys/block/mmcblk0/ro), sectors written $(awk '{print $7}' /sys/block/mmcblk0/stat)"
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+D=101c0000.usb; P=/sys/module/phy_rk2928_usb/parameters
+found() { grep -qs 0bda /sys/bus/usb/devices/*/idVendor; }
+regs() {
+	echo "$1: $(grep -E '^(GOTGCTL|GUSBCFG|GINTSTS|GHWCFG[234]|HCFG|HFIR|HPRT0|PCGCTL) ' /sys/kernel/debug/usb/$D/regdump 2>/dev/null | tr -s ' \n' ' ')"
+	echo "$1: GRF $(grep -E '^(14c|180|184|188|18c|190|194):' /sys/kernel/debug/regmap/*20008000*/registers 2>/dev/null | sed 's/.*registers://' | tr '\n' ' '), $(grep -i wifi /sys/kernel/debug/gpio | tr -s ' ')"
+}
+echo "--- usb"
+n=0; while ! found && [ $n -lt 8 ]; do sleep 1; n=$((n+1)); done
+regs "try 1"
+# More tries only if the module is not there. The driver's messages go to the kernel log, not to the
+# UART (that would change the timing), and are printed after each try.
+for t in 2 3 4; do
+	found && break
+	echo $D > /sys/bus/platform/drivers/dwc2/unbind
+	case $t in 2) ;; 3) echo 3000 > $P/supply_ms ;; 4) echo Y > $P/skip_reset ;; esac
+	sleep 4; echo "try $t: skip_reset $(cat $P/skip_reset), supply_ms $(cat $P/supply_ms)"
+	echo N > /sys/module/printk/parameters/ignore_loglevel; dmesg -n 4; dmesg -c > /dev/null
+	echo 'module dwc2 +p' > /sys/kernel/debug/dynamic_debug/control
+	echo $D > /sys/bus/platform/drivers/dwc2/bind
+	n=0; while ! found && [ $n -lt 8 ]; do sleep 1; n=$((n+1)); done
+	echo 'module dwc2 -p' > /sys/kernel/debug/dynamic_debug/control
+	regs "try $t"; dmesg | grep -E 'usb|dwc2' | cut -c1-150 | head -90
+done
+for d in /sys/bus/usb/devices/*/idVendor; do d=${d%/idVendor}; echo "${d##*/} $(cat $d/idVendor):$(cat $d/idProduct) $(cat $d/speed) Mbit/s"; done
+echo "--- wifi"
+found && wait_ip 40; state "first driver"
+if [ -z "$(addr)" ]; then
+	for i in $S/rtl8192cu/*:*; do
+		[ -e "$i" ] || continue
+		i=${i##*/}; echo "no address, switching $i to rtl8xxxu"
+		echo "$i" > $S/rtl8192cu/unbind; sleep 2; echo "$i" > $S/rtl8xxxu/bind
+	done
+	[ -z "$i" ] || [ "$i" = "$S/rtl8192cu/*:*" ] || { wait_ip 45; state "rtl8xxxu"; }
+fi
+if [ -n "$(addr)" ]; then
+	iw dev $W link | grep -E 'freq|signal|bitrate'
+	G=$(ip route | awk '/^default/ {print $3; exit}'); echo "gateway $G"
+	ping -c 20 -i 0.2 -q "$G" | tail -2
+	echo "R104-POWER: Wi-Fi OK, ssh to $(addr)"
+else
+	echo "R104-POWER: no network"
+	dmesg | grep -iE 'usb|dwc2|rtl|wlan|firmware|phy|vcc_wifi' | tail -40
+fi
+/r104/power
+echo "--- display"
+/r104/screen info
+grep -E 'lcdc|vio|pclk_pwm' /sys/kernel/debug/clk/clk_summary | cut -c1-75
+grep -iE 'enable|gpio-(85|90)' /sys/kernel/debug/gpio
+echo "--- clocks"; cut -c1-75 /sys/kernel/debug/clk/clk_summary | grep -E 'otg|usb|gpio3'
+echo "--- interrupts"; cat /proc/interrupts
+echo "R104-POWER: OK, self-check finished"
+{ echo; echo "Debian $(cat /etc/debian_version), Linux $(uname -r), card read only"
+  echo "Wi-Fi: $(addr | sed 's/^$/no address/')   brightness: $(cat /sys/class/backlight/backlight/brightness)/9"
+} > /dev/tty1 2>/dev/null
+: > /run/r104-checked
+exit 0

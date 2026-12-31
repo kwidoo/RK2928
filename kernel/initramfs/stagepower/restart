@@ -1,0 +1,16 @@
+#!/bin/sh
+# restart | restart off : restarts or powers off, the kernel names every device it stops on the UART
+say() { echo "R104-RESTART: $1" > /dev/ttyS2; }
+# The backlight goes to the lowest level and stays on: the tablet has died three times when it was switched off.
+B=/sys/class/backlight/backlight/brightness
+if [ -w $B ]; then
+	n=$(cat $B)
+	while [ "$n" -gt 1 ]; do n=$((n-1)); echo $n > $B; sleep 0.2; done
+	say "backlight at the lowest level, stays on"; sleep 1
+fi
+say "still running, stopping the devices"
+dmesg -n 8
+echo Y > /sys/module/printk/parameters/ignore_loglevel
+echo Y > /sys/module/kernel/parameters/initcall_debug
+sync
+if [ "$1" = off ]; then poweroff -f; else reboot -f; fi

@@ -1,0 +1,7 @@
+#!/bin/sh
+# UART input is off until the self-check ends; then only the exact phrase opens a login prompt.
+[ -e /run/r104-checked ] || { sleep 2; exit 0; }
+exec < /dev/ttyS2 > /dev/ttyS2 2>&1
+stty -echo -isig cread
+[ -e /run/r104-gate ] || { : > /run/r104-gate; echo "R104-STAGE5: type r104-login and Enter for a login prompt"; }
+while read -r l; do [ "$l" = r104-login ] && exec /sbin/getty -L ttyS2 115200 vt100; done

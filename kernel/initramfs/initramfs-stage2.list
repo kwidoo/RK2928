@@ -1,0 +1,10 @@
+dir /stage2 0755 0 0
+dir /stage2/etc 0755 0 0
+dir /stage2/r104 0755 0 0
+file /stage2/etc/fstab @HERE@/stage2/fstab 0644 0 0
+file /stage2/etc/inittab @HERE@/stage2/inittab 0644 0 0
+file /stage2/etc/modules @HERE@/stage2/modules 0644 0 0
+file /stage2/etc/rc.local @HERE@/stage2/rc.local 0755 0 0
+file /stage2/r104/quiet @HERE@/stage2/quiet 0755 0 0
+file /stage2/r104/gate @HERE@/stage2/gate 0755 0 0
+file /stage2/etc/securetty @HERE@/stage2/securetty 0644 0 0

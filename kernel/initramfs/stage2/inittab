@@ -1,0 +1,6 @@
+id:2:initdefault:
+si::sysinit:/r104/quiet /etc/init.d/rcS
+l0:0:wait:/r104/quiet /etc/init.d/rc 0
+l2:2:wait:/r104/quiet /etc/init.d/rc 2
+l6:6:wait:/r104/quiet /etc/init.d/rc 6
+S2:2:respawn:/r104/gate

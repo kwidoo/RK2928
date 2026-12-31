@@ -1,0 +1,10 @@
+#!/bin/sh
+# Test tool for the R104 display: screen bars|clear|light 0..9|info
+case $1 in
+bars)  gzip -dc /r104/bars.raw.gz > /dev/fb0 ;;
+clear) printf '\033[2J\033[H' > /dev/tty1 ;;
+light) echo "$2" > /sys/class/backlight/backlight/brightness ;;
+info)  dmesg | grep -iE 'rk2928fb|backlight|pwm|Console:'
+       cat /sys/class/graphics/fb0/virtual_size /sys/class/backlight/backlight/brightness ;;
+*)     echo "usage: screen bars|clear|light 0..9|info" ;;
+esac
