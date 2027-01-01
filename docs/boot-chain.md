@@ -45,6 +45,6 @@ We did not find the cause. [`make_sd_image.py`](../emulation/loader/make_sd_imag
 | Way | State | Notes |
 |---|---|---|
 | [From the RAM of the running 3.0 kernel](ram-boot.md) | works on the board | writes nothing, one start at a time, start here |
-| [From the NAND recovery partition](recovery-boot.md) | works on the board, started once | writes to the NAND |
+| [From the NAND](nand-boot.md) | works on the board, 6.1 is the default there | writes to the NAND |
 | [Own loader on an SD card](sd-loader.md) | emulator only | needs a NAND that does not answer |
 | kexec from 3.0 | impossible | `sys_kexec_load` is not built in |

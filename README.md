@@ -2,26 +2,33 @@
 
 Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip RK2928 devices. The work was done on one tablet, the **GoClever R104**, which came with Android and a 3.0.36+ kernel. Mainline Linux knows the RK2928 only in part: there is no device tree and no clock driver for it.
 
-> **Warning.** This is experimental. Everything was tested on a single tablet. Some steps here write to the NAND that holds the loader, and we have no tested way to repair a broken loader. You use this at your own risk. The [RAM method](docs/ram-boot.md) writes nothing and is the place to start.
+> **Warning.** This is experimental. Everything was tested on a single tablet. Some steps here write to the NAND that holds the loader, and we have no tested way to repair a broken loader. You use this at your own risk. The [RAM method](docs/ram-boot.md) with stage 6 writes nothing and is the place to start.
 
 ## What works
 
 | Part | State on the real tablet |
 |---|---|
 | Serial console, timers, interrupts, clocks | works |
-| SD card | works, tested read-only |
-| Debian 8 from the SD card | works, with changes kept in RAM |
+| SD card | works, reading and writing |
+| Debian 8 from the SD card | works, as a normal system or with changes kept in RAM |
+| Debian 13 from the SD card | works, two starts from RAM; [not yet the default system](docs/debian13.md) |
 | USB host and RTL8188CUS Wi-Fi, SSH | works |
 | Display 1024x600, backlight | works, plain framebuffer without 3D |
 | Touchscreen FT5406 | works |
 | Front camera GC0308 | works |
+| Speakers | work; left and right, and headphones, not checked |
+| Microphone | records, but quiet and with strong noise |
+| Accelerometer MMA7660 | works, checked upright only |
+| On-screen keyboard for the text console | works |
 | ACT8931 readings, charger, power key, restart | works, see the [notes on restart](docs/drivers.md#power-partly-on-the-board) |
-| NAND | reading works; writing is off and was tested only in an emulator |
+| NAND | reading works; writing worked in a test on two empty blocks, and is off in the normal builds |
 | Start from the RAM of the 3.0 kernel | works |
-| Start from the NAND recovery partition | works, started once |
+| Start from the NAND at power-on | works: 6.1 in `boot`, 3.0 as the spare in `recovery` |
 | Power off | emulator only |
 | Start by our own SD card loader | emulator only |
-| Sound, RTC, accelerometer, GPU, video codec, suspend, CPU frequency scaling | not done |
+| Fix for a rare 3 minute freeze of the system timer (patch 0066) | emulator only |
+| Debian 13 as the default system, Debian in the NAND | not finished |
+| RTC, GPU, video codec, suspend, CPU frequency scaling | not done |
 
 ## Quick start
 
@@ -40,7 +47,8 @@ Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip 
 | [boot-chain.md](docs/boot-chain.md) | BootROM boot order, loader 1.24, ID block format |
 | [building.md](docs/building.md) | build, stages, root file system |
 | [ram-boot.md](docs/ram-boot.md) | start 6.1 from the running 3.0 kernel |
-| [recovery-boot.md](docs/recovery-boot.md) | start 6.1 from the recovery partition |
+| [nand-boot.md](docs/nand-boot.md) | 6.1 as the main system in the NAND, and the ways back |
+| [debian13.md](docs/debian13.md) | Debian 13 next to Debian 8, in progress |
 | [sd-loader.md](docs/sd-loader.md) | our own loader on an SD card |
 | [drivers.md](docs/drivers.md) | patches, findings and traps for each driver |
 | [nand.md](docs/nand.md) | NAND controller, chip, ECC trap |
@@ -54,7 +62,8 @@ Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip 
 | `dts/` | the resulting device trees, for reading |
 | `kernel/` | build scripts, initramfs, test programs, Wi-Fi firmware |
 | `ram-boot/` | the RAM boot module and its script |
-| `nand/` | copy tools and the recovery image |
+| `nand/` | copy tools, the image for the NAND, the first write test |
+| `debian13/` | scripts that build and install Debian 13 |
 | `sd-loader/` | SD card loader |
 | `camera/`, `bootrom/` | small tools for the factory 3.0 kernel |
 | `emulation/` | models and scripts |
@@ -66,6 +75,6 @@ No factory firmware, loader, BootROM dump or NAND copy: that code belongs to Roc
 
 ## License
 
-GPL-2.0, see [LICENSE](LICENSE). Files with their own SPDX line keep that license; the QEMU models are GPL-2.0-or-later. The Realtek firmware in `kernel/firmware/` is under [its own license](kernel/firmware/LICENCE.rtlwifi-firmware.txt) from linux-firmware.
+GPL-2.0, see [LICENSE](LICENSE). Files with their own SPDX line keep that license; the QEMU models are GPL-2.0-or-later. The Realtek firmware in `kernel/firmware/` is under [its own license](kernel/firmware/LICENCE.rtlwifi-firmware.txt) from linux-firmware. The glyphs in `kernel/font.h` are made from DejaVu Sans, which has [its own free license](https://dejavu-fonts.github.io/License.html).
 
 Much of the code and text was written with Claude, an AI model by Anthropic, and tested on the tablet by its owner.

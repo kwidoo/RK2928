@@ -1,6 +1,6 @@
 # Starting Linux 6.1 from RAM
 
-**Works on the board.** This is the safest way to try 6.1: nothing is written to the NAND or the SD card, and a power cycle brings the old system back.
+**Works on the board.** This is the safest way to try 6.1: starting it writes nothing to the NAND or the SD card, and a power cycle brings the old system back. Stages up to 6 never write to the card. Stages 7 and 13 use it as a normal disk.
 
 ## How it works
 
@@ -18,6 +18,7 @@ Two steps are easy to miss if you write your own version:
 ## What you need
 
 - A root shell on the tablet under the factory kernel, over SSH, with `/tmp` in RAM. We ran Debian 8 from an SD card on top of the 3.0 kernel.
+- If 3.0 is already in the recovery partition, go to it first with `/r104/restart 3.0`.
 - A serial console on UART2 (115200). Without it you cannot see why a start failed.
 - **The same kernel build:** `3.0.36+ #185 PREEMPT`. The layout of `struct module`, the vermagic and the physical addresses in `r104_boot.c` and `tramp.S` belong to this build. For another kernel, take the offsets from a module of your own firmware and check that `setup_mm_for_reboot`, `v7_flush_kern_cache_all` and `l2x0_disable` are in `/proc/kallsyms`.
 
@@ -38,9 +39,9 @@ sh ram-boot/start.sh out/r104_boot.ko go       # reboots into 6.1
 | `R104-RAMBOOT: image verified, jump` | the copy is right |
 | `R104-RAMBOOT: BAD COPY` | the image is damaged, nothing was started: power off |
 | `Booting Linux on physical CPU 0x0` | 6.1 is running |
-| `R104-STAGE6: OK, self-check finished` | the end of the stage 6 self-check |
+| `R104-STAGE6: OK, self-check finished` | the end of the self-check, `R104-MAIN` in stages 7 and 13 |
 
-The image must fit in 4 MiB, the largest block that the 3.0 kernel can allocate. Stage 6 is 4,120,915 bytes, so there is almost no room left. The recovery partition does not have this limit.
+The image must fit in 4 MiB, the largest block that the 3.0 kernel can allocate. Stage 7 takes about 3.7 MB. The NAND partitions do not have this limit.
 
 A real log: [`logs/board-first-boot.log`](../logs/board-first-boot.log).
 

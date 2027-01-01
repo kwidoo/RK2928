@@ -1,0 +1,99 @@
+208.53 168.01
+0.53 0.25 0.10 1/44 1327
+           CPU0       
+ 16:      80853 GIC-0  60 Level     timer
+ 20:          0 GIC-0  32 Level     20078000.dma-controller
+ 21:          0 GIC-0  33 Level     20078000.dma-controller
+ 22:        733 GIC-0  54 Level     ttyS2
+ 23:      46966 GIC-0  50 Level     rk-nand
+ 24:      81010 GIC-0  43 Level     101c0000.usb, dwc2_hsotg:usb1
+ 25:         12 GIC-0  57 Level     20056000.i2c
+ 26:         21 GIC-0  58 Level     2005a000.i2c
+ 27:        159 GIC-0  56 Level     20072000.i2c
+ 28:          0  rockchip_gpio_irq  23 Edge      edt-ft5406
+ 29:          0 GIC-0  40 Level     1010a000.camera
+ 30:      24894 GIC-0  46 Level     dw-mci
+ 31:       1952 GIC-0  49 Level     2006c000.saradc
+ 32:          0  rockchip_gpio_irq  25 Edge      power
+Err:          0
+Timer List Version: v0.9
+HRTIMER_MAX_CLOCK_BASES: 8
+now at 208553460314 nsecs
+
+cpu: 0
+ clock 0:
+  .base:       8389ed92
+  .index:      0
+  .resolution: 1 nsecs
+  .get_time:   ktime_get
+  .offset:     0 nsecs
+active timers:
+ #0: <249ddddd>, tick_sched_timer, S:01
+ # expires at 208560000000-208560000000 nsecs [in 6539686 to 6539686 nsecs]
+ #1: <c59a2156>, pm_suspend_timer_fn, S:01
+ # expires at 208594119481-208606619481 nsecs [in 40659167 to 53159167 nsecs]
+ #2: <c8ff0b7f>, pm_suspend_timer_fn, S:01
+ # expires at 211545985773-212295985773 nsecs [in 2992525459 to 3742525459 nsecs]
+ #3: <4d40ad14>, hrtimer_wakeup, S:01
+ # expires at 213188112356-213193112352 nsecs [in 4634652042 to 4639652038 nsecs]
+ #4: <fca504d3>, hrtimer_wakeup, S:01
+ # expires at 213450506647-213460506640 nsecs [in 4897046333 to 4907046326 nsecs]
+ #5: <059cf438>, hrtimer_wakeup, S:01
+ # expires at 261775733210-261875733210 nsecs [in 53222272896 to 53322272896 nsecs]
+ #6: <324079a5>, sched_clock_poll, S:01
+ # expires at 268455454913-268455454913 nsecs [in 59901994599 to 59901994599 nsecs]
+ #7: <a4315d7c>, hrtimer_wakeup, S:01
+ # expires at 280674446323-280674496323 nsecs [in 72120986009 to 72121036009 nsecs]
+ #8: <c2fdedc7>, hrtimer_wakeup, S:01
+ # expires at 317045277202-317045327202 nsecs [in 108491816888 to 108491866888 nsecs]
+ clock 1:
+  .base:       decbf390
+  .index:      1
+  .resolution: 1 nsecs
+  .get_time:   ktime_get_real
+  .offset:     1798808861655342331 nsecs
+active timers:
+ clock 2:
+  .base:       fa0bf3ff
+  .index:      2
+  .resolution: 1 nsecs
+  .get_time:   ktime_get_boottime
+  .offset:     0 nsecs
+active timers:
+ clock 3:
+  .base:       491ab3c3
+  .index:      3
+  .resolution: 1 nsecs
+  .get_time:   ktime_get_clocktai
+  .offset:     1798808861655342331 nsecs
+active timers:
+ clock 4:
+  .base:       26aaa73a
+  .index:      4
+  .resolution: 1 nsecs
+  .get_time:   ktime_get
+  .offset:     0 nsecs
+active timers:
+ clock 5:
+  .base:       ca2cee52
+Tick Device: mode:     1
+Per CPU device: 0
+Clock Event Device: timer
+ max_delta_ns:   89478485382
+ min_delta_ns:   208334
+ mult:           103079215
+ shift:          32
+ mode:           3
+ next_event:     208570000000 nsecs
+ set_next_event: apbt_next_event
+ shutdown:       apbt_shutdown
+ periodic:       apbt_set_periodic
+ oneshot:        apbt_set_oneshot
+ oneshot stopped: apbt_shutdown
+ resume:         apbt_resume
+ event_handler:  hrtimer_interrupt
+
+ retries:        10
+
+timer
+timer

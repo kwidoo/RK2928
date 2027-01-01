@@ -22,7 +22,8 @@ The device trees in [`dts/`](../dts/) hold the values that Linux 6.1 really uses
 | Camera | GalaxyCore GC0308 (front, 640x480), I2C1 address 0x21 |
 | Wi-Fi | Realtek RTL8188CUS on the internal USB host port, `0bda:8176` |
 | RTC | HYM8563, I2C0 address 0x51 (no 6.1 setup yet) |
-| Accelerometer | MMA7660, I2C1 address 0x4c (no 6.1 setup yet) |
+| Accelerometer | MMA7660, I2C1 address 0x4c |
+| Sound | codec inside the RK2928, speaker amplifier on a GPIO |
 | Console | UART2, 115200 8N1 |
 
 ## Do not include rk3xxx.dtsi
@@ -62,6 +63,9 @@ Interrupts are given as GIC number and as the SPI number for the device tree (GI
 | Camera interface | 0x1010a000 | 40, SPI 8 | MCLK 24 MHz | F, B |
 | NANDC | 0x10500000 | 50, SPI 18 | | S, B |
 | I2C0, I2C1, I2C2 | 0x20072000, 0x20056000, 0x2005a000 | 56, 57, 58 | GRF 0x144 bits 11+n select the newer controller | F, B |
+| I2S | 0x10220000 | 51, SPI 19 | DMA requests 0 and 1 | F, B |
+| Audio codec | 0x20030000 | | its clock gate is in CLKGATE5 | F, B |
+| PWM0 to PWM3 | 0x20050000, step 0x10 | | one gate for all: CLKGATE7 bit 10 | S, B |
 | SARADC | 0x2006c000 | 49, SPI 17 | | S, B |
 
 Clock rates under 3.0, which 6.1 keeps: APLL 816 MHz, DPLL 792, CPLL 798, GPLL 297.
@@ -71,13 +75,17 @@ Clock rates under 3.0, which 6.1 keeps: APLL 816 MHz, DPLL 792, CPLL 798, GPLL 2
 | Pin | Use |
 |---|---|
 | GPIO0_D1 | power key, active low |
-| GPIO1_A1 | power hold: must be high or the board switches off |
+| GPIO0_D2 | PWM0, backlight |
+| GPIO0_D4 | PWM2, **sets the voltage of the core logic**: must keep running |
+| GPIO1_A1 | power hold: must be high or the board switches off. Also an I2S pad: never give it to I2S |
 | GPIO1_B4 | charger detect, active low |
 | GPIO3_C3 | touch reset, active low |
 | GPIO3_C5 | backlight enable, active high |
 | GPIO3_C7 | touch interrupt, falling edge |
 | GPIO3_D2 | panel enable, active low |
+| GPIO3_D1 | accelerometer interrupt, not used |
 | GPIO3_D3 | Wi-Fi power, active low |
+| GPIO3_D4 | speaker amplifier, active high |
 | GPIO3_D7 | camera power-down |
 | GPIO2_C4, GPIO2_C5 | I2C2 SDA and SCL, function 3 |
 | SARADC channel 0, 1 | battery voltage, volume and back keys |

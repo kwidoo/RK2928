@@ -8,7 +8,7 @@ For QEMU 8.2.2. Both register the machine `rk2928`, so build one at a time.
 
 | File | Models |
 |---|---|
-| [`rk2928-display-camera.c`](../emulation/qemu/rk2928-display-camera.c) | CPU, GIC, timers, UART, SD card, USB host, display, touchscreen, camera, BootROM start |
+| [`rk2928-display-camera.c`](../emulation/qemu/rk2928-display-camera.c) | CPU, GIC, timers, UART, SD card, USB host, display, touchscreen, camera, sound, accelerometer, button ADC, BootROM start |
 | [`rk2928-power-nand.c`](../emulation/qemu/rk2928-power-nand.c) with `rk2928-nand.c` | the same base with display, PMIC, battery, keys and NAND, but no touchscreen or camera |
 
 ```sh
@@ -30,7 +30,7 @@ STAGE=0 sh kernel/build.sh linux busybox out0
 QEMU=.../qemu-system-arm START="shell on console" python3 emulation/scripts/emu.py test out0/zImage-dtb 60 'uname -a' 'cat /proc/interrupts'
 ```
 
-The console goes to `test.log`. Both models were built this way and started stages 0 and 6 (stage 6 up to the check for an SD card). `CARD=image` adds an SD card image. The `getenv()` calls in the C files show the other switches, such as `RK2928_LCDC=prefix` (screenshots), `RK2928_TOUCH=seconds`, `R104_NAND=file` and `R104_NAND_CUT=n` (power cut).
+The console goes to `test.log`. Both models were built this way and started stages 0, 6 and 7 (6 and 7 up to the check for an SD card). Without a card, `START="type r104-shell" PRE=r104-shell` opens a shell there. `CARD=image` adds an SD card image. The `getenv()` calls in the C files show the other switches, such as `RK2928_LCDC=prefix` (screenshots), `RK2928_TOUCH=seconds`, `RK2928_TCTL=fifo` (scripted touches and keys), `RK2928_ACCEL=x,y,z`, `RK2928_SND=prefix` (what the speaker plays), `R104_KEY=n` (a key held at power-on), `R104_NAND=file` and `R104_NAND_CUT=n` (power cut).
 
 [`mk30.py`](../emulation/scripts/mk30.py) builds a RAM image of the factory 3.0 kernel with an initramfs, to test the RAM boot module. You need the kernel and its `kallsyms` from your own firmware.
 
