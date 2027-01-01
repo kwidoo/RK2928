@@ -15,13 +15,7 @@ fail() {
 	stty -F /dev/ttyS2 sane; while :; do setsid cttyhack sh || sh; done
 }
 echo "R104-STAGE6: init started"; uname -a
-# Colour bars for a few seconds: the first picture on the panel
-if [ -c /dev/fb0 ]; then
-	gzip -dc /stage5/r104/bars.raw.gz > /dev/fb0 && echo "R104-STAGE6: colour bars on the screen" > /dev/ttyS2
-	sleep 5; printf '\033[2J\033[H' > /dev/tty1
-else
-	echo "R104-STAGE6: no display (/dev/fb0), going on without it"
-fi
+[ -c /dev/fb0 ] || echo "R104-STAGE6: no display (/dev/fb0), going on without it"
 D=/dev/mmcblk0
 i=0; while [ ! -b ${D}p2 ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
 [ -b ${D}p2 ] || fail "no SD card"

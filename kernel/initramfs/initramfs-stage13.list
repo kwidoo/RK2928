@@ -1,0 +1,21 @@
+dir /stage5 0755 0 0
+dir /stage5/etc 0755 0 0
+dir /stage5/r104 0755 0 0
+file /stage5/etc/fstab @HERE@/stage7/fstab 0644 0 0
+file /stage5/etc/inittab @HERE@/stage7/inittab 0644 0 0
+file /stage5/etc/modules @HERE@/stage2/modules 0644 0 0
+file /stage5/etc/rc.local @HERE@/stage7/rc.local 0755 0 0
+file /stage5/r104/quiet @HERE@/stage2/quiet 0755 0 0
+file /stage5/r104/gate @HERE@/stage7/gate 0755 0 0
+file /stage5/etc/securetty @HERE@/stage2/securetty 0644 0 0
+file /stage5/r104/bars.raw.gz @HERE@/stage4/bars.raw.gz 0644 0 0
+file /stage5/r104/screen @HERE@/stage4/screen 0755 0 0
+file /stage5/r104/power @HERE@/stagepower/power 0755 0 0
+file /stage5/r104/restart @HERE@/stage7/restart 0755 0 0
+file /stage5/r104/touch @OUT@/r104-touch-armhf 0755 0 0
+file /stage5/r104/cam @OUT@/r104-cam-armhf 0755 0 0
+file /stage5/r104/nand @OUT@/r104-nand-armhf 0755 0 0
+file /stage5/r104/accel @HERE@/stage6/accel 0755 0 0
+file /stage5/r104/kbd @OUT@/r104-kbd-armhf 0755 0 0
+file /stage5/r104/sound @OUT@/r104-sound-armhf 0755 0 0
+file /stage5/etc/fstab.ram @HERE@/stage2/fstab 0644 0 0

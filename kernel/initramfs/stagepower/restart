@@ -1,5 +1,7 @@
 #!/bin/sh
-# restart | restart off : restarts or powers off, the kernel names every device it stops on the UART
+# restart | restart 3.0 | restart off : restarts, restarts into the recovery partition (3.0, once 6.1 is the main
+# system) or powers off. The kernel names every device it stops on the UART
+case ${1:-} in ''|off|3.0) ;; *) echo "usage: restart [3.0|off]"; exit 1 ;; esac
 say() { echo "R104-RESTART: $1" > /dev/ttyS2; }
 # The backlight goes to the lowest level and stays on: the tablet has died three times when it was switched off.
 B=/sys/class/backlight/backlight/brightness
@@ -13,4 +15,10 @@ dmesg -n 8
 echo Y > /sys/module/printk/parameters/ignore_loglevel
 echo Y > /sys/module/kernel/parameters/initcall_debug
 sync
-if [ "$1" = off ]; then poweroff -f; else reboot -f; fi
+case ${1:-} in
+off) poweroff -f ;;
+3.0)	say "asking the boot loader for the recovery partition"
+	# reboot(2) with the word for the loader; the reboot of Debian 8 cannot pass one
+	perl -e '$w = qq(recovery); syscall(88, 0xfee1dead, 672274793, 0xa1b2c3d4, $w); die "R104-RESTART: $!\n"' ;;
+*) reboot -f ;;
+esac

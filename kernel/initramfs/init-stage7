@@ -1,0 +1,54 @@
+#!/bin/sh
+# Stage 7: Debian from the SD card as the main system. Changes stay on the card, like under 3.0.
+# The files of Debian that differ between 3.0 and 6.1 are not changed: ours lie over them, from RAM.
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+# The UART input may carry noise: never give it a shell without the pass phrase.
+stty -F /dev/ttyS2 -echo -isig -cread
+fail() {
+	echo "R104-MAIN: STOP: $1"; dmesg | tail -20
+	stty -F /dev/ttyS2 cread
+	echo "R104-MAIN: type r104-shell and Enter for a shell"
+	while read -r l; do [ "$l" = r104-shell ] && break; done < /dev/ttyS2
+	stty -F /dev/ttyS2 sane; while :; do setsid cttyhack sh || sh; done
+}
+echo "R104-MAIN: init started"; uname -a
+[ -c /dev/fb0 ] || echo "R104-MAIN: no display (/dev/fb0), going on without it"
+D=/dev/mmcblk0
+i=0; while [ ! -b ${D}p2 ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
+[ -b ${D}p2 ] || fail "no SD card"
+mkdir -p /new /ram
+# No RTC driver. Take the latest time the card knows, and never one before this build: 3.0 often runs in 2011.
+# Otherwise fsck finds dates in the future, repairs them and restarts.
+sb() { dd if=${D}p2 bs=1 skip=$((1024+$1)) count=$2 2>/dev/null | od -A n -t u$2 | tr -d ' '; }
+later() { [ "${1:-0}" -gt "$now" ] && now=$1; }
+now=1798761600; later "$(sb 44 4)"; later "$(sb 48 4)"; later "$(sb 64 4)"
+date -s "@$((now+1))" > /dev/null
+state=$(sb 58 2)
+# Read only until Debian has run fsck. This mount only replays the journal.
+mount -t ext4 -o ro,noatime ${D}p2 /new || fail "cannot mount p2"
+[ -x /new/sbin/init ] || [ -L /new/sbin/init ] || fail "no Debian on p2"
+later "$(stat -c %Y /new/var/log/wtmp 2>/dev/null)"; [ "$now" -gt "$(date +%s)" ] && date -s "@$now" > /dev/null
+if [ ! -d /new/r104 ]; then
+	# First start only: an empty directory to mount our commands on
+	[ "$state" = 1 ] || fail "file system state $state, start 3.0 once so that fsck repairs it"
+	mount -o remount,rw /new && mkdir /new/r104; mount -o remount,ro /new || fail "remount"
+	[ -d /new/r104 ] || fail "cannot create /r104"
+	echo "R104-MAIN: created the empty directory /r104 on the card"
+fi
+mount -t tmpfs -o mode=755,size=16m tmpfs /ram
+cp -a /stage5/. /ram/; chmod 755 /ram/r104
+# fsck repairs on its own: without a battery the power may go at any time, and nobody sits at a console.
+sed 's/^#*FSCKFIX=.*/FSCKFIX=yes/' /new/etc/default/rcS > /ram/etc/rcS; grep -q ^FSCKFIX=yes /ram/etc/rcS || echo FSCKFIX=yes >> /ram/etc/rcS
+over() { [ -f "/new/$2" ] && mount --bind "/ram/etc/$1" "/new/$2" || echo "R104-MAIN: no $2 on the card"; }
+over fstab etc/fstab; over inittab etc/inittab; over modules etc/modules; over rc.local etc/rc.local
+over securetty etc/securetty; over rcS etc/default/rcS
+mount --bind /ram/r104 /new/r104 || fail "bind /r104"
+umount -l /ram
+echo "--- Debian $(cat /new/etc/debian_version), changes go to the card"
+mount --move /proc /new/proc; mount --move /sys /new/sys; mount --move /dev /new/dev
+echo "R104-MAIN: starting Debian /sbin/init"
+exec switch_root -c /dev/console /new /sbin/init

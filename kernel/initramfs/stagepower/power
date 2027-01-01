@@ -10,7 +10,8 @@ for r in /sys/class/regulator/regulator.*; do
 done
 echo "--- battery"
 for s in /sys/class/power_supply/*; do sed 's/^POWER_SUPPLY_//' $s/uevent | tr '\n' ' '; echo; done
-D=/sys/bus/iio/devices/iio:device0
+# The accelerometer is an iio:device too, so look for the one with ADC channels
+for D in /sys/bus/iio/devices/iio:device*; do [ -r $D/in_voltage0_raw ] && break; done
 echo "ADC raw: battery $(cat $D/in_voltage0_raw), keys $(cat $D/in_voltage1_raw), core $(cat $D/in_voltage3_raw), scale $(cat $D/in_voltage_scale)"
 echo "--- pins"; grep -E 'power|charger|wifi' /sys/kernel/debug/gpio
 echo "--- input"; grep ^N: /proc/bus/input/devices

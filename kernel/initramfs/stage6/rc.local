@@ -16,18 +16,8 @@ mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 echo "--- camera"
 n=0; while [ ! -c /dev/video0 ] && [ $n -lt 5 ]; do sleep 1; n=$((n+1)); done
 dmesg | grep -iE 'gc0308|cif|i2c' | tail -12
-if [ -c /dev/video0 ]; then
-	I() { awk '/1010a000/ {print $2}' /proc/interrupts; }
-	b=$(I); r=OK
-	timeout 30 /r104/cam test 30 /r104/cam.ppm || r=FAIL
-	echo "camera: interrupts $b -> $(I)"
-	/r104/cam pattern 1 && timeout 30 /r104/cam test 10 /r104/pattern.ppm; /r104/cam pattern 0
-	[ $r = OK ] && timeout 40 /r104/cam live 5 || r=FAIL
-	echo "R104-STAGE6: camera $r, picture on the screen again over ssh: /r104/cam live 60"
-	dmesg | grep -iE 'gc0308|cif' | tail -5
-else
-	echo "R104-STAGE6: no camera"
-fi
+# No test pictures at boot, only whether the camera is there.
+if [ -c /dev/video0 ]; then echo "R104-STAGE6: camera found, picture on the screen: /r104/cam live 60"; else echo "R104-STAGE6: no camera"; fi
 D=101c0000.usb; P=/sys/module/phy_rk2928_usb/parameters
 found() { grep -qs 0bda /sys/bus/usb/devices/*/idVendor; }
 regs() {

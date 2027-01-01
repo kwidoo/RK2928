@@ -1,0 +1,25 @@
+#!/bin/sh
+# Shows the accelerometer of the R104, MMA7660: accel [seconds], 10 by default. Reads only.
+# raw: chip axes, 21.3 counts per g, -32..31. g: screen axes, x right, y up, z out of the screen.
+for D in /sys/bus/iio/devices/iio:device*; do [ "$(cat "$D/name")" = mma7660 ] && break; D=; done
+[ -n "$D" ] || { echo "no accelerometer"; dmesg | grep -iE 'mma7660|1-004c' | tail -5; exit 1; }
+M=$(cat "$D/in_mount_matrix"); S=$(cat "$D/in_accel_scale")
+echo "scale $S m/s2 per count, mount matrix $M"
+T=${1:-10}; case $T in *[!0-9]*|'') echo "usage: accel [seconds]"; exit 1 ;; esac
+n=0; bad=0
+while [ $n -lt $((T * 2)) ]; do
+	X=$(cat "$D/in_accel_x_raw") && Y=$(cat "$D/in_accel_y_raw") && Z=$(cat "$D/in_accel_z_raw") || bad=$((bad + 1))
+	echo "$X $Y $Z $S $M" | tr ',;' '  ' | awk '
+	function a(v) { return v < 0 ? -v : v }
+	function root(v, r, i) { r = v > 1 ? v : 1; for (i = 0; i < 20; i++) r = (r + v/r)/2; return r }	# busybox awk has no sqrt
+	NF < 13 { print "read error"; next }
+	{ k = $4 / 9.80665
+	  x = ($5*$1 + $6*$2 + $7*$3)*k; y = ($8*$1 + $9*$2 + $10*$3)*k; z = ($11*$1 + $12*$2 + $13*$3)*k
+	  if (a(z) >= a(x) && a(z) >= a(y)) p = z > 0 ? "lies flat, screen up" : "lies flat, screen down"
+	  else if (a(y) >= a(x)) p = y > 0 ? "stands upright" : "stands upside down"
+	  else p = x > 0 ? "stands on its left side" : "stands on its right side"
+	  printf "raw %3d %3d %3d   g %5.2f %5.2f %5.2f   length %4.2f   %s\n", $1, $2, $3, x, y, z, root(x*x + y*y + z*z), p }'
+	sleep 0.5; n=$((n + 1))
+done
+echo "accel: $n readings, $bad failed"
+[ $bad = 0 ]

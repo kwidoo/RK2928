@@ -1,0 +1,15 @@
+#!/bin/sh
+# UART: input is off until the self-check ends, then an ordinary login prompt with a password.
+# Noise on the line can only fill in a wrong name; there is no shell without a login.
+[ -e /run/r104-checked ] || { sleep 2; exit 0; }
+stty -F /dev/ttyS2 cread
+if awk -F: '$2 == "" {e=1} END {exit !e}' /etc/shadow; then
+	# An account without a password: noise could log in, so ask for the phrase first.
+	exec < /dev/ttyS2 > /dev/ttyS2 2>&1
+	stty -echo -isig cread
+	echo "R104-MAIN: an account has no password, type r104-login and Enter for a login prompt"
+	while read -r l; do [ "$l" = r104-login ] && exec /sbin/getty -8 -L ttyS2 115200 vt100; done
+	exit 0
+fi
+# A loop here, not a respawn by init: init switches a line off for 5 minutes after 10 quick exits.
+while :; do setsid /sbin/getty -8 -L ttyS2 115200 vt100; sleep 2; done
