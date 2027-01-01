@@ -1,0 +1,43 @@
+From 79e8a7f28f1494cc3b235685997c73fd62fbc4e9 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:50:51 +0000
+Subject: [PATCH 64/64] ARM: configs: R104 stages 6, 7: no second compression
+ of the initramfs
+
+The initramfs was packed with gzip and then once more with the kernel by xz.
+Without gzip the zImage is 492 KB smaller, which leaves room for sound below
+the 4 MiB that the RAM boot module takes.
+---
+ arch/arm/configs/rk2928_r104_stage6.config | 2 ++
+ arch/arm/configs/rk2928_r104_stage7.config | 2 ++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/arch/arm/configs/rk2928_r104_stage6.config b/arch/arm/configs/rk2928_r104_stage6.config
+index fd08de7bb..94d6bd4b6 100644
+--- a/arch/arm/configs/rk2928_r104_stage6.config
++++ b/arch/arm/configs/rk2928_r104_stage6.config
+@@ -58,6 +58,8 @@ CONFIG_SERIAL_OF_PLATFORM=y
+ # Userspace from RAM
+ CONFIG_BLK_DEV_INITRD=y
+ CONFIG_INITRAMFS_SOURCE=""
++# The kernel image is packed with xz as a whole: gzip inside it only makes it bigger
++CONFIG_INITRAMFS_COMPRESSION_NONE=y
+ CONFIG_RD_GZIP=y
+ CONFIG_BINFMT_ELF=y
+ CONFIG_BINFMT_SCRIPT=y
+diff --git a/arch/arm/configs/rk2928_r104_stage7.config b/arch/arm/configs/rk2928_r104_stage7.config
+index def43269c..a6261a6e3 100644
+--- a/arch/arm/configs/rk2928_r104_stage7.config
++++ b/arch/arm/configs/rk2928_r104_stage7.config
+@@ -58,6 +58,8 @@ CONFIG_SERIAL_OF_PLATFORM=y
+ # Userspace from RAM
+ CONFIG_BLK_DEV_INITRD=y
+ CONFIG_INITRAMFS_SOURCE=""
++# The kernel image is packed with xz as a whole: gzip inside it only makes it bigger
++CONFIG_INITRAMFS_COMPRESSION_NONE=y
+ CONFIG_RD_GZIP=y
+ CONFIG_BINFMT_ELF=y
+ CONFIG_BINFMT_SCRIPT=y
+-- 
+2.43.0
+

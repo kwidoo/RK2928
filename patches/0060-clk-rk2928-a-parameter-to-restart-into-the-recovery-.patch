@@ -1,0 +1,50 @@
+From a399c792fa8c55d988a4f574bb4c92b52681de7c Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:33:19 +0000
+Subject: [PATCH 60/62] clk: rk2928: a parameter to restart into the recovery
+ partition
+
+An ordinary shutdown of Debian 8 can not pass a word to reboot(2). With
+clk_rk2928.boot_recovery=Y any restart starts the recovery partition once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/rockchip/clk-rk2928.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/rockchip/clk-rk2928.c b/drivers/clk/rockchip/clk-rk2928.c
+index 423c6161e..1021e2cad 100644
+--- a/drivers/clk/rockchip/clk-rk2928.c
++++ b/drivers/clk/rockchip/clk-rk2928.c
+@@ -13,6 +13,7 @@
+ #include <linux/clk-provider.h>
+ #include <linux/delay.h>
+ #include <linux/io.h>
++#include <linux/moduleparam.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/panic.h>
+@@ -225,6 +226,11 @@ static const char *const rk2928_critical_clocks[] __initconst = {
+ 
+ static void __iomem *rk2928_cru_base, *rk2928_grf_base;
+ 
++/* For an ordinary shutdown, where user space can not pass "recovery" */
++static bool boot_recovery;
++module_param(boot_recovery, bool, 0644);
++MODULE_PARM_DESC(boot_recovery, "The next restart starts the recovery partition");
++
+ /*
+  * The sequence of rk2928_arch_reset() in the vendor kernel. It must be the
+  * second global reset: the first one also resets the GPIO blocks, and GPIO1
+@@ -237,7 +243,7 @@ static int rk2928_restart(struct notifier_block *nb, unsigned long mode, void *c
+ 	 * a panic it starts the recovery partition (the vendor kernel on the R104),
+ 	 * otherwise the boot partition.
+ 	 */
+-	bool rec = atomic_read(&panic_cpu) != PANIC_CPU_INVALID ||
++	bool rec = atomic_read(&panic_cpu) != PANIC_CPU_INVALID || boot_recovery ||
+ 		   (cmd && !strcmp(cmd, "recovery"));
+ 	u32 flag = rec ? BOOT_FLAG_RECOVERY : 0;
+ 
+-- 
+2.43.0
+

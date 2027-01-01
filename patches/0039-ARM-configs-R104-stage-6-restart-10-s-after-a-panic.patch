@@ -1,0 +1,28 @@
+From eb90af57f121c5668f9320a0addba5633eea4c11 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:24:35 +0000
+Subject: [PATCH 39/39] ARM: configs: R104 stage 6: restart 10 s after a panic
+
+With 3.0 in the recovery partition the board then comes back with 3.0.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/configs/rk2928_r104_stage6.config | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/configs/rk2928_r104_stage6.config b/arch/arm/configs/rk2928_r104_stage6.config
+index f0f48c447..8e96c60be 100644
+--- a/arch/arm/configs/rk2928_r104_stage6.config
++++ b/arch/arm/configs/rk2928_r104_stage6.config
+@@ -44,7 +44,7 @@ CONFIG_DEBUG_RK29_UART2=y
+ CONFIG_DEBUG_UART_8250_WORD=y
+ CONFIG_DEBUG_UNCOMPRESS=y
+ CONFIG_EARLY_PRINTK=y
+-CONFIG_PANIC_TIMEOUT=0
++CONFIG_PANIC_TIMEOUT=10
+ 
+ CONFIG_TTY=y
+ CONFIG_SERIAL_8250=y
+-- 
+2.43.0
+

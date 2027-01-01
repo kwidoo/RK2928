@@ -1,0 +1,68 @@
+From 146b1694e91b98a8f30f782721dd15b643c9300c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:18:06 +0000
+Subject: [PATCH] clocksource: dw_apb_timer: check that the new event was taken
+
+On the RK2928 the timer sometimes misses the short pause in
+apbt_next_event() and keeps the old count. In oneshot mode that count has
+just wrapped, so the next interrupt comes 179 s later and everything that
+sleeps stands still. Seen on the GoClever R104 on 2027-01-01 after about
+100000 sleeps of 10 us in the NAND driver: uptime, load average and sleep
+frozen at 203.5 s, interrupts of other devices still served, normal again
+after about three minutes.
+
+Read the counter back and start again until it is in range. The vendor
+kernel does the same in rk2928_timer_set_next_event().
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clocksource/dw_apb_timer.c | 32 ++++++++++++++++++++----------
+ 1 file changed, 22 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/clocksource/dw_apb_timer.c b/drivers/clocksource/dw_apb_timer.c
+index f5f24a95e..123af179f 100644
+--- a/drivers/clocksource/dw_apb_timer.c
++++ b/drivers/clocksource/dw_apb_timer.c
+@@ -206,17 +206,29 @@ static int apbt_next_event(unsigned long delta,
+ {
+ 	u32 ctrl;
+ 	struct dw_apb_clock_event_device *dw_ced = ced_to_dw_apb_ced(evt);
++	int tries = 100;
+ 
+-	/* Disable timer */
+-	ctrl = apbt_readl_relaxed(&dw_ced->timer, APBTMR_N_CONTROL);
+-	ctrl &= ~APBTMR_CONTROL_ENABLE;
+-	apbt_writel_relaxed(&dw_ced->timer, ctrl, APBTMR_N_CONTROL);
+-	/* write new count */
+-	apbt_writel_relaxed(&dw_ced->timer, delta, APBTMR_N_LOAD_COUNT);
+-	ctrl |= APBTMR_CONTROL_ENABLE;
+-	apbt_writel_relaxed(&dw_ced->timer, ctrl, APBTMR_N_CONTROL);
+-
+-	return 0;
++	/*
++	 * The timer runs on its own slow clock. If it does not see the short
++	 * pause, it does not take the new count and goes on from where it
++	 * was; after an expiry that is a whole turn of the 32 bit counter,
++	 * no timer interrupt for 179 s at 24 MHz. So look at the counter and
++	 * start again until it is in the new range, as the vendor kernel of
++	 * the RK2928 does.
++	 */
++	do {
++		/* Disable timer */
++		ctrl = apbt_readl_relaxed(&dw_ced->timer, APBTMR_N_CONTROL);
++		ctrl &= ~APBTMR_CONTROL_ENABLE;
++		apbt_writel_relaxed(&dw_ced->timer, ctrl, APBTMR_N_CONTROL);
++		/* write new count */
++		apbt_writel_relaxed(&dw_ced->timer, delta, APBTMR_N_LOAD_COUNT);
++		ctrl |= APBTMR_CONTROL_ENABLE;
++		apbt_writel_relaxed(&dw_ced->timer, ctrl, APBTMR_N_CONTROL);
++	} while (apbt_readl_relaxed(&dw_ced->timer, APBTMR_N_CURRENT_VALUE) > delta &&
++		 --tries);
++
++	return tries ? 0 : -ETIME;
+ }
+ 
+ /**
+-- 
+2.43.0
+

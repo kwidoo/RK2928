@@ -1,0 +1,53 @@
+From 9edab1637ea3ee0b77d4c77793022401580bcac4 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:33:49 +0000
+Subject: [PATCH 51/51] ARM: dts: rockchip: R104 accelerometer, stage 6 config
+
+MMA7660FC on I2C1 at 0x4c, next to the camera.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts | 18 ++++++++++++++++++
+ arch/arm/configs/rk2928_r104_stage6.config |  3 +++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index 22bddbf18..d61125256 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -320,3 +320,21 @@ cam_pins: cam-pins {
+ 		};
+ 	};
+ };
++
++/*
++ * Accelerometer: MMA7660FC. Address and interrupt pin come from the factory
++ * kernel (board table 0xc04290d8). Its INT output is wired to GPIO3_D1, but the
++ * driver reads the chip on request and does not use it.
++ * The matrix turns chip axes into screen axes (x right, y up, z out of the
++ * screen). It is the factory matrix (0xc0cb09d1) combined with the axis order
++ * of the factory Android sensor library and its display rotation of 270.
++ */
++&i2c1 {
++	accelerometer@4c {
++		compatible = "fsl,mma7660";
++		reg = <0x4c>;
++		mount-matrix = "-1", "0", "0",
++			       "0", "1", "0",
++			       "0", "0", "-1";
++	};
++};
+diff --git a/arch/arm/configs/rk2928_r104_stage6.config b/arch/arm/configs/rk2928_r104_stage6.config
+index 8e96c60be..c491441eb 100644
+--- a/arch/arm/configs/rk2928_r104_stage6.config
++++ b/arch/arm/configs/rk2928_r104_stage6.config
+@@ -222,3 +222,6 @@ CONFIG_MTD_NAND_ROCKCHIP_RDONLY=y
+ # CONFIG_MTD_BLOCK_RO is not set
+ # CONFIG_MTD_UBI is not set
+ # CONFIG_FTL is not set
++
++# Accelerometer: MMA7660 on I2C1, read through IIO
++CONFIG_MMA7660=y
+-- 
+2.43.0
+

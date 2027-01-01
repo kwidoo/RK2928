@@ -1,0 +1,328 @@
+From d3f64dad0bee6636b17ef87acc387d5de540a6d6 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:48:48 +0000
+Subject: [PATCH 41/43] ASoC: codecs: add the audio codec inside the RK2928
+
+Stereo DAC, stereo ADC and a microphone bias behind the I2S controller of the
+same chip. Registers and the order of the steps follow the vendor driver. In
+an emulator the register writes were compared with those of the factory 3.0
+kernel of the GoClever R104.
+
+The codec has no playback volume.
+---
+ sound/soc/codecs/Kconfig        |   8 +
+ sound/soc/codecs/Makefile       |   2 +
+ sound/soc/codecs/rk2928_codec.c | 262 ++++++++++++++++++++++++++++++++
+ 3 files changed, 272 insertions(+)
+ create mode 100644 sound/soc/codecs/rk2928_codec.c
+
+diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
+index 627e9fc92..83c4dceb0 100644
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -1205,6 +1205,14 @@ config SND_SOC_PCM512x_SPI
+ 	select SND_SOC_PCM512x
+ 	select REGMAP_SPI
+ 
++config SND_SOC_RK2928
++	tristate "Rockchip RK2928 internal audio CODEC"
++	depends on HAS_IOMEM && OF && COMMON_CLK
++	select MFD_SYSCON
++	select REGMAP_MMIO
++	help
++	  Say Y or M to support the audio codec inside the Rockchip RK2928.
++
+ config SND_SOC_RK3328
+ 	tristate "Rockchip RK3328 audio CODEC"
+ 	select REGMAP_MMIO
+diff --git a/sound/soc/codecs/Makefile b/sound/soc/codecs/Makefile
+index 71d3ce586..f716ee43f 100644
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -183,6 +183,7 @@ snd-soc-pcm5102a-objs := pcm5102a.o
+ snd-soc-pcm512x-objs := pcm512x.o
+ snd-soc-pcm512x-i2c-objs := pcm512x-i2c.o
+ snd-soc-pcm512x-spi-objs := pcm512x-spi.o
++snd-soc-rk2928-objs := rk2928_codec.o
+ snd-soc-rk3328-objs := rk3328_codec.o
+ snd-soc-rk817-objs := rk817_codec.o
+ snd-soc-rl6231-objs := rl6231.o
+@@ -539,6 +540,7 @@ obj-$(CONFIG_SND_SOC_PCM5102A)	+= snd-soc-pcm5102a.o
+ obj-$(CONFIG_SND_SOC_PCM512x)	+= snd-soc-pcm512x.o
+ obj-$(CONFIG_SND_SOC_PCM512x_I2C)	+= snd-soc-pcm512x-i2c.o
+ obj-$(CONFIG_SND_SOC_PCM512x_SPI)	+= snd-soc-pcm512x-spi.o
++obj-$(CONFIG_SND_SOC_RK2928)	+= snd-soc-rk2928.o
+ obj-$(CONFIG_SND_SOC_RK3328)	+= snd-soc-rk3328.o
+ obj-$(CONFIG_SND_SOC_RK817)	+= snd-soc-rk817.o
+ obj-$(CONFIG_SND_SOC_RL6231)	+= snd-soc-rl6231.o
+diff --git a/sound/soc/codecs/rk2928_codec.c b/sound/soc/codecs/rk2928_codec.c
+new file mode 100644
+index 000000000..6d4eedf9e
+--- /dev/null
++++ b/sound/soc/codecs/rk2928_codec.c
+@@ -0,0 +1,262 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Audio codec inside the Rockchip RK2928: stereo DAC, stereo ADC, microphone
++ * bias. The samples come from the I2S controller of the same chip, the codec
++ * follows its clocks.
++ *
++ * Registers and the order of the steps: sound/soc/codecs/rk2928_codec.c of the
++ * Rockchip 3.0 kernel (d08bfac2cc27), compared with the code of the factory
++ * kernel of the GoClever R104.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/reset.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++#define CODEC_ADC_GAIN_L	(0x08 << 2)	/* digital gain, low byte */
++#define CODEC_ADC_GAIN_H	(0x09 << 2)	/* digital gain, 3 high bits */
++#define CODEC_ADC_PGA		(0x0b << 2)	/* microphone amplifier: left 7:4, right 3:0 */
++#define CODEC_POWER		(0x0c << 2)	/* 1 = off */
++#define  PD_CODEC		BIT(0)
++#define  PD_MIC_BIAS		BIT(1)
++#define  PD_ADC_R		BIT(2)
++#define  PD_ADC_L		BIT(3)
++#define  PD_DAC_R		BIT(4)
++#define  PD_DAC_L		BIT(5)
++#define  PD_ALL			GENMASK(5, 0)
++#define CODEC_DAC_MUTE		(0x0e << 2)
++#define  MUTE_BOTH		GENMASK(1, 0)
++#define CODEC_ADC_SOURCE	(0x0f << 2)	/* 0 = microphone, 1 = line in */
++#define  SOURCE_LINE_BOTH	GENMASK(1, 0)
++#define CODEC_DAC_GAIN		(0x10 << 2)	/* not touched, neither does the vendor driver */
++
++#define GRF_SOC_CON0		0x140
++#define SDI_FROM_CODEC		(BIT(10) | BIT(10) << 16)
++
++struct rk2928_codec {
++	struct regmap *regmap;
++	struct regmap *grf;
++	struct reset_control *reset;
++	struct clk *pclk;
++};
++
++static int rk2928_codec_dac_event(struct snd_soc_dapm_widget *w,
++				  struct snd_kcontrol *kcontrol, int event)
++{
++	/* the amplifier goes on after this, as in the vendor driver */
++	msleep(100);
++	return 0;
++}
++
++/* No volume for playback: the DAC has only three steps of 3 dB, used by nobody. */
++static const struct snd_kcontrol_new rk2928_codec_controls[] = {
++	SOC_DOUBLE("Mic Capture Volume", CODEC_ADC_PGA, 4, 0, 15, 0),
++};
++
++static const struct snd_soc_dapm_widget rk2928_codec_widgets[] = {
++	SND_SOC_DAPM_DAC_E("DACL", NULL, CODEC_POWER, 5, 1,
++			   rk2928_codec_dac_event, SND_SOC_DAPM_POST_PMU),
++	SND_SOC_DAPM_DAC("DACR", NULL, CODEC_POWER, 4, 1),
++	SND_SOC_DAPM_OUTPUT("OUTL"),
++	SND_SOC_DAPM_OUTPUT("OUTR"),
++	SND_SOC_DAPM_ADC("ADCL", NULL, CODEC_POWER, 3, 1),
++	SND_SOC_DAPM_ADC("ADCR", NULL, CODEC_POWER, 2, 1),
++	SND_SOC_DAPM_INPUT("MICL"),
++	SND_SOC_DAPM_INPUT("MICR"),
++};
++
++static const struct snd_soc_dapm_route rk2928_codec_routes[] = {
++	{ "DACL", NULL, "Playback" },
++	{ "DACR", NULL, "Playback" },
++	{ "OUTL", NULL, "DACL" },
++	{ "OUTR", NULL, "DACR" },
++	{ "ADCL", NULL, "MICL" },
++	{ "ADCR", NULL, "MICR" },
++	{ "Capture", NULL, "ADCL" },
++	{ "Capture", NULL, "ADCR" },
++};
++
++static int rk2928_codec_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
++{
++	struct rk2928_codec *priv = snd_soc_component_get_drvdata(dai->component);
++	unsigned int power;
++
++	if (mute)
++		return regmap_write(priv->regmap, CODEC_DAC_MUTE, MUTE_BOTH);
++
++	/*
++	 * The vendor driver switches the ADC input over and back before every
++	 * playback, with a running ADC switched off meanwhile. The reason is
++	 * not documented.
++	 */
++	regmap_read(priv->regmap, CODEC_POWER, &power);
++	regmap_write(priv->regmap, CODEC_POWER, power | PD_ADC_L | PD_ADC_R);
++	usleep_range(100, 200);
++	regmap_write(priv->regmap, CODEC_ADC_SOURCE, SOURCE_LINE_BOTH);
++	usleep_range(100, 200);
++	regmap_write(priv->regmap, CODEC_ADC_SOURCE, 0);
++	usleep_range(100, 200);
++	regmap_write(priv->regmap, CODEC_POWER, power);
++
++	return regmap_write(priv->regmap, CODEC_DAC_MUTE, 0);
++}
++
++static const struct snd_soc_dai_ops rk2928_codec_dai_ops = {
++	.mute_stream	= rk2928_codec_mute_stream,
++	.no_capture_mute = 1,
++};
++
++static struct snd_soc_dai_driver rk2928_codec_dai = {
++	.name = "rk2928-codec",
++	.playback = {
++		.stream_name = "Playback",
++		.channels_min = 1,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_8000_48000,
++		.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE,
++	},
++	.capture = {
++		.stream_name = "Capture",
++		.channels_min = 1,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_8000_48000,
++		.formats = SNDRV_PCM_FMTBIT_S16_LE,
++	},
++	.ops = &rk2928_codec_dai_ops,
++};
++
++static int rk2928_codec_set_bias_level(struct snd_soc_component *component,
++				       enum snd_soc_bias_level level)
++{
++	struct rk2928_codec *priv = snd_soc_component_get_drvdata(component);
++
++	switch (level) {
++	case SND_SOC_BIAS_PREPARE:
++		if (snd_soc_component_get_bias_level(component) != SND_SOC_BIAS_STANDBY)
++			break;
++		regmap_update_bits(priv->regmap, CODEC_POWER, PD_CODEC | PD_MIC_BIAS, 0);
++		break;
++	case SND_SOC_BIAS_OFF:
++		msleep(100);
++		regmap_write(priv->regmap, CODEC_POWER, PD_ALL);
++		break;
++	default:
++		break;
++	}
++	return 0;
++}
++
++static int rk2928_codec_component_probe(struct snd_soc_component *component)
++{
++	struct rk2928_codec *priv = snd_soc_component_get_drvdata(component);
++	int ret;
++
++	ret = clk_prepare_enable(priv->pclk);
++	if (ret)
++		return ret;
++
++	reset_control_assert(priv->reset);
++	usleep_range(1000, 1500);
++	reset_control_deassert(priv->reset);
++
++	/* the data input of the I2S controller: this codec, not the pads */
++	regmap_write(priv->grf, GRF_SOC_CON0, SDI_FROM_CODEC);
++
++	regmap_write(priv->regmap, CODEC_DAC_MUTE, MUTE_BOTH);
++	regmap_write(priv->regmap, CODEC_POWER, PD_ALL);
++	/* the vendor driver records with the highest gain */
++	regmap_write(priv->regmap, CODEC_ADC_PGA, 0xff);
++	regmap_write(priv->regmap, CODEC_ADC_GAIN_L, 0xff);
++	regmap_write(priv->regmap, CODEC_ADC_GAIN_H, 0x07);
++	return 0;
++}
++
++static void rk2928_codec_component_remove(struct snd_soc_component *component)
++{
++	struct rk2928_codec *priv = snd_soc_component_get_drvdata(component);
++
++	regmap_write(priv->regmap, CODEC_DAC_MUTE, MUTE_BOTH);
++	regmap_write(priv->regmap, CODEC_POWER, PD_ALL);
++	clk_disable_unprepare(priv->pclk);
++}
++
++static const struct snd_soc_component_driver rk2928_codec_component = {
++	.probe			= rk2928_codec_component_probe,
++	.remove			= rk2928_codec_component_remove,
++	.set_bias_level		= rk2928_codec_set_bias_level,
++	.controls		= rk2928_codec_controls,
++	.num_controls		= ARRAY_SIZE(rk2928_codec_controls),
++	.dapm_widgets		= rk2928_codec_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(rk2928_codec_widgets),
++	.dapm_routes		= rk2928_codec_routes,
++	.num_dapm_routes	= ARRAY_SIZE(rk2928_codec_routes),
++	.use_pmdown_time	= 1,
++	.endianness		= 1,
++};
++
++static const struct regmap_config rk2928_codec_regmap_config = {
++	.reg_bits = 32,
++	.reg_stride = 4,
++	.val_bits = 32,
++	.max_register = CODEC_DAC_GAIN,
++};
++
++static int rk2928_codec_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct rk2928_codec *priv;
++	void __iomem *base;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	priv->regmap = devm_regmap_init_mmio(dev, base, &rk2928_codec_regmap_config);
++	if (IS_ERR(priv->regmap))
++		return PTR_ERR(priv->regmap);
++
++	priv->grf = syscon_regmap_lookup_by_phandle(dev->of_node, "rockchip,grf");
++	if (IS_ERR(priv->grf))
++		return dev_err_probe(dev, PTR_ERR(priv->grf), "no GRF\n");
++
++	priv->pclk = devm_clk_get(dev, "pclk");
++	if (IS_ERR(priv->pclk))
++		return dev_err_probe(dev, PTR_ERR(priv->pclk), "no pclk\n");
++
++	priv->reset = devm_reset_control_get_exclusive(dev, NULL);
++	if (IS_ERR(priv->reset))
++		return dev_err_probe(dev, PTR_ERR(priv->reset), "no reset\n");
++
++	platform_set_drvdata(pdev, priv);
++	return devm_snd_soc_register_component(dev, &rk2928_codec_component,
++					       &rk2928_codec_dai, 1);
++}
++
++static const struct of_device_id rk2928_codec_of_match[] = {
++	{ .compatible = "rockchip,rk2928-codec" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, rk2928_codec_of_match);
++
++static struct platform_driver rk2928_codec_driver = {
++	.driver = {
++		.name = "rk2928-codec",
++		.of_match_table = rk2928_codec_of_match,
++	},
++	.probe = rk2928_codec_probe,
++};
++module_platform_driver(rk2928_codec_driver);
++
++MODULE_DESCRIPTION("Rockchip RK2928 audio codec driver");
++MODULE_LICENSE("GPL");
+-- 
+2.43.0
+

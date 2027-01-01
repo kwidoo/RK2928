@@ -1,0 +1,39 @@
+From a14275bd9e861a2767df0b13846f50edb41a9e3a Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:48:50 +0000
+Subject: [PATCH 63/64] ARM: configs: R104 stage 7: sound
+
+---
+ arch/arm/configs/rk2928_r104_stage7.config | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/arch/arm/configs/rk2928_r104_stage7.config b/arch/arm/configs/rk2928_r104_stage7.config
+index e1798df06..def43269c 100644
+--- a/arch/arm/configs/rk2928_r104_stage7.config
++++ b/arch/arm/configs/rk2928_r104_stage7.config
+@@ -212,6 +212,22 @@ CONFIG_VIDEO_RK2928_CIF=y
+ CONFIG_VIDEO_CAMERA_SENSOR=y
+ CONFIG_VIDEO_GC0308=y
+ 
++# Sound: codec inside the RK2928, I2S, DMA, speaker amplifier. No old OSS interface.
++CONFIG_DMADEVICES=y
++CONFIG_PL330_DMA=y
++CONFIG_SOUND=y
++CONFIG_SND=y
++# CONFIG_SND_PROC_FS is not set
++# CONFIG_SND_DRIVERS is not set
++# CONFIG_SND_ARM is not set
++# CONFIG_SND_USB is not set
++CONFIG_SND_SOC=y
++CONFIG_SND_SOC_ROCKCHIP=y
++CONFIG_SND_SOC_ROCKCHIP_I2S=y
++CONFIG_SND_SOC_RK2928=y
++CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
++CONFIG_SND_SIMPLE_CARD=y
++
+ # NAND, read only: no write or erase code in the driver, the chip gets no such command.
+ # No MTD_BLOCK, no translation layer, no UBI: nothing may touch the flash by itself.
+ CONFIG_MTD=y
+-- 
+2.43.0
+

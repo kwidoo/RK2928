@@ -88,6 +88,45 @@
 		};
 	};
 
+	/*
+	 * Speaker amplifier: pin from the codec resource of the factory kernel
+	 * (0xc0cb0b60). That kernel has no headphone detection. How the headphone
+	 * jack is wired is not known, hence the switch for the speaker.
+	 */
+	speaker_amp: speaker-amp {
+		compatible = "simple-audio-amplifier";
+		enable-gpios = <&gpio3 RK_PD4 GPIO_ACTIVE_HIGH>;
+		sound-name-prefix = "Amp";
+	};
+
+	sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "RK2928";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <256>;
+		simple-audio-card,aux-devs = <&speaker_amp>;
+		simple-audio-card,widgets = "Speaker", "Speaker",
+					    "Headphone", "Headphones",
+					    "Microphone", "Microphone";
+		simple-audio-card,routing = "Amp INL", "OUTL",
+					    "Amp INR", "OUTR",
+					    "Speaker", "Amp OUTL",
+					    "Speaker", "Amp OUTR",
+					    "Headphones", "OUTL",
+					    "Headphones", "OUTR",
+					    "MICL", "Microphone",
+					    "MICR", "Microphone";
+		simple-audio-card,pin-switches = "Speaker";
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&acodec>;
+		};
+	};
+
 	/* RTL8188CUS on the USB host port, switched by rk29sdk_wifi_power() in 3.0 */
 	vcc_wifi: regulator-vcc-wifi {
 		compatible = "regulator-fixed";
@@ -115,6 +154,7 @@
 &sdmmc {
 	cap-sd-highspeed;
 	max-frequency = <37125000>;
+	disable-wp;
 	non-removable;
 	no-sdio;
 	no-mmc;
@@ -203,6 +243,18 @@
 					<3 RK_PC7 RK_FUNC_GPIO &pcfg_pull_default>;
 		};
 	};
+};
+
+&acodec {
+	status = "okay";
+};
+
+&dmac {
+	status = "okay";
+};
+
+&i2s {
+	status = "okay";
 };
 
 &usb_host {
@@ -318,5 +370,23 @@
 		cam_pins: cam-pins {
 			rockchip,pins = <3 RK_PD7 RK_FUNC_GPIO &pcfg_pull_default>;
 		};
+	};
+};
+
+/*
+ * Accelerometer: MMA7660FC. Address and interrupt pin come from the factory
+ * kernel (board table 0xc04290d8). Its INT output is wired to GPIO3_D1, but the
+ * driver reads the chip on request and does not use it.
+ * The matrix turns chip axes into screen axes (x right, y up, z out of the
+ * screen). It is the factory matrix (0xc0cb09d1) combined with the axis order
+ * of the factory Android sensor library and its display rotation of 270.
+ */
+&i2c1 {
+	accelerometer@4c {
+		compatible = "fsl,mma7660";
+		reg = <0x4c>;
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "-1";
 	};
 };

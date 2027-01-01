@@ -1,0 +1,61 @@
+From 0d614699dc70ddb28cff07ae5c94b17eaac89e42 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 10:23:56 +0000
+Subject: [PATCH 38/39] clk: rk2928: "reboot recovery" and a panic start the
+ recovery partition
+
+The R104 keeps the vendor kernel in the recovery partition of the NAND once
+6.1 is in the boot partition. Tell the factory boot loader, as the vendor
+kernel does, to start it once after "reboot recovery" and after a panic.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/rockchip/clk-rk2928.c | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/clk/rockchip/clk-rk2928.c b/drivers/clk/rockchip/clk-rk2928.c
+index 3bc2083cb..423c6161e 100644
+--- a/drivers/clk/rockchip/clk-rk2928.c
++++ b/drivers/clk/rockchip/clk-rk2928.c
+@@ -15,7 +15,9 @@
+ #include <linux/io.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
++#include <linux/panic.h>
+ #include <linux/reboot.h>
++#include <linux/string.h>
+ #include <dt-bindings/clock/rk2928-cru.h>
+ #include "clk.h"
+ 
+@@ -218,6 +220,7 @@ static const char *const rk2928_critical_clocks[] __initconst = {
+ #define GRF_OS_REG5		0x1dc
+ #define GRF_OS_REG6		0x1e0
+ #define BOOT_MODE_REBOOT	6
++#define BOOT_FLAG_RECOVERY	0x5242c303
+ #define RK2928_GLB_SRST_SND	0x104
+ 
+ static void __iomem *rk2928_cru_base, *rk2928_grf_base;
+@@ -229,9 +232,17 @@ static void __iomem *rk2928_cru_base, *rk2928_grf_base;
+  */
+ static int rk2928_restart(struct notifier_block *nb, unsigned long mode, void *cmd)
+ {
+-	/* no message for the boot loader: normal boot */
+-	writel_relaxed(0xffff0000, rk2928_grf_base + GRF_OS_REG4);
+-	writel_relaxed(0xffff0000, rk2928_grf_base + GRF_OS_REG5);
++	/*
++	 * One-shot message for the boot loader. After "reboot recovery" and after
++	 * a panic it starts the recovery partition (the vendor kernel on the R104),
++	 * otherwise the boot partition.
++	 */
++	bool rec = atomic_read(&panic_cpu) != PANIC_CPU_INVALID ||
++		   (cmd && !strcmp(cmd, "recovery"));
++	u32 flag = rec ? BOOT_FLAG_RECOVERY : 0;
++
++	writel_relaxed(0xffff0000 | (flag & 0xffff), rk2928_grf_base + GRF_OS_REG4);
++	writel_relaxed(0xffff0000 | (flag >> 16), rk2928_grf_base + GRF_OS_REG5);
+ 	writel_relaxed(0xffff0000 | BOOT_MODE_REBOOT, rk2928_grf_base + GRF_OS_REG6);
+ 	dsb();
+ 	/* boot ROM back at address 0 */
+-- 
+2.43.0
+

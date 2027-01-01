@@ -1,0 +1,28 @@
+From 4d62e5b47511d7798fbb737eb913524dd3d005f9 Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:21:19 +0000
+Subject: [PATCH] ARM: configs: R104 stage 6: uinput for a keyboard on the
+ screen
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/configs/rk2928_r104_stage6.config | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm/configs/rk2928_r104_stage6.config b/arch/arm/configs/rk2928_r104_stage6.config
+index b8f3e7767..f0f48c447 100644
+--- a/arch/arm/configs/rk2928_r104_stage6.config
++++ b/arch/arm/configs/rk2928_r104_stage6.config
+@@ -190,6 +190,9 @@ CONFIG_ROCKCHIP_SARADC=y
+ CONFIG_POWER_SUPPLY=y
+ CONFIG_BATTERY_RK2928_R104=y
+ CONFIG_INPUT_EVDEV=y
++# For a keyboard on the screen: it feeds its keys back through /dev/uinput.
++CONFIG_INPUT_MISC=y
++CONFIG_INPUT_UINPUT=y
+ CONFIG_INPUT_KEYBOARD=y
+ CONFIG_KEYBOARD_GPIO=y
+ CONFIG_KEYBOARD_ADC=y
+-- 
+2.43.0
+

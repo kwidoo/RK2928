@@ -1,0 +1,28 @@
+From 7786b2fb25828c525b3cb497c647b80ffdf603fc Mon Sep 17 00:00:00 2001
+From: r104 <r104@localhost>
+Date: Fri, 1 Jan 2027 10:34:48 +0000
+Subject: [PATCH 61/62] ARM: dts: rockchip: R104: the microSD slot has no write
+ protect switch
+
+Otherwise the host driver goes by a pin that is not connected.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index d61125256..f3c648e49 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -115,6 +115,7 @@ &uart2 {
+ &sdmmc {
+ 	cap-sd-highspeed;
+ 	max-frequency = <37125000>;
++	disable-wp;
+ 	non-removable;
+ 	no-sdio;
+ 	no-mmc;
+-- 
+2.43.0
+
