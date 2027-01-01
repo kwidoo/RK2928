@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """emu.py <name> <zImage-dtb or RAM image> <seconds> <command>... : boots, runs each command in the shell.
-env: START=marker before the first command, RAMIMG=1 for a full RAM image at 0x60000000, R104_NAND*, CARD, QX (more QEMU options), QEMU (path of qemu-system-arm with -M rk2928), OUT (log folder)"""
+env: START=marker before the first command, PRE=line to send after it (r104-shell opens the shell of stages 6 and 7 without a card), RAMIMG=1 for a full RAM image at 0x60000000, R104_NAND*, CARD, QX (more QEMU options), QEMU (path of qemu-system-arm with -M rk2928), OUT (log folder)"""
 import subprocess,sys,time,os,threading
 n,img,mx,cmds=sys.argv[1],sys.argv[2],float(sys.argv[3]),sys.argv[4:]
 H=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../qemu/'); P=os.path.join(os.getenv('OUT','.'),n)
@@ -22,7 +22,9 @@ def wait(s,p=0):
         if buf.find(s,p)>=0: return True
         time.sleep(.1)
     return False
-ok=wait(os.getenv('START','self-check finished').encode()) and (not cmds or wait(b'# '))
+ok=wait(os.getenv('START','self-check finished').encode())
+if ok and os.getenv('PRE'): time.sleep(1); q.stdin.write(os.environ['PRE'].encode()+b'\n'); q.stdin.flush()
+ok=ok and (not cmds or wait(b'# '))
 for i,c in enumerate(cmds):
     if not ok: break
     time.sleep(.3); m=b'E_%d_D'%i; p=len(buf)

@@ -823,7 +823,7 @@ static void power_create(DeviceState *mp)
     adc = g_new0(Adc, 1);
     adc->irq = qdev_get_gpio_in(mp, 17);
     adc->val[0] = 641;
-    adc->val[1] = 1020;
+    adc->val[1] = getenv("R104_KEY") ? atoi(getenv("R104_KEY")) : 1020;	/* a key held at power-on */
     adc->val[3] = 394;
     memory_region_init_io(&adc->mr, NULL, &adc_ops, adc, "saradc", 0x100);
     memory_region_add_subregion(sys, 0x2006c000, &adc->mr);

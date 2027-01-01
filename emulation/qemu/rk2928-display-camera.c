@@ -22,6 +22,8 @@
 #include "hw/char/serial.h"
 #include "hw/cpu/a9mpcore.h"
 #include "hw/irq.h"
+#include "hw/or-irq.h"
+#include <math.h>
 #include "hw/misc/unimp.h"
 #include "hw/qdev-properties.h"
 #include "hw/sysbus.h"
@@ -166,7 +168,7 @@ static void bank_write(void *o, hwaddr a, uint64_t v, unsigned sz)
         qemu_log_mask(LOG_UNIMP, "%s: +0x%03x = 0x%08x\n", b->name, (unsigned)a,
                       (unsigned)v);
     }
-    *r = b->masked ? (*r & ~m) | (v & m) : v;
+    *r = b->masked && !(b->cru && a == 0x60) ? (*r & ~m) | (v & m) : v;  /* CLKSEL7: I2S fraction, 32 bits */
     if (b->cru && a == 0x4c) {
         clksel2 = *r;
     }
@@ -550,7 +552,7 @@ static void dwmmc_create(DeviceState *parent, hwaddr base, qemu_irq irq)
 }
 
 /*
- * Touch part (R104 linux61/touch). GPIO bank 3, the "rk30" I2C controllers and
+ * Touch part. GPIO bank 3, the "rk30" I2C controllers and
  * a FocalTech FT5406 at 0x38 on I2C2: reset GPIO3_C3 (active low), interrupt
  * GPIO3_C7 (falling edge). Values come from the factory 3.0 kernel, which is
  * also run on this model. RK2928_TOUCH=n: taps start n s after the chip ID
@@ -704,7 +706,7 @@ static bool ft_ack(void)
 }
 
 /*
- * Camera part (R104 linux61/camera): GalaxyCore GC0308 at I2C1 0x21, power
+ * Camera part: GalaxyCore GC0308 at I2C1 0x21, power
  * down GPIO3_D7 (active high), and the CIF block at 0x1010a000, SPI 8.
  * A frame comes every 66 ms while: MCLK is 24 MHz (CLKSEL29 bit 7), the pin is
  * low, the sensor registers were written after its soft reset, the CIF gates
@@ -916,11 +918,63 @@ static uint8_t ft_get(void)
     return ft.r[ft.ptr++];
 }
 
+/*
+ * Accelerometer part: MMA7660FC at I2C1 0x4c, from its data
+ * sheet. Registers other than MODE can be written in standby only; the axis
+ * registers move only in active mode. RK2928_ACCEL="x,y,z": counts in chip axes,
+ * several groups split by "/" change every 3 s; default 0,0,-21 (screen up).
+ * RK2928_ALERT=n: every n-th axis read has the alert bit and a wrong value.
+ * RK2928_NOACCEL=1: the chip does not answer. Writes are logged as "mma7660:".
+ */
+static struct { uint8_t r[11], ptr; int64_t t0; int reads; } mma;
+
+static uint8_t mma_get(void)
+{
+    uint8_t p = mma.ptr, v;
+
+    mma.ptr = (p + 1) % 11;
+    v = mma.r[p];
+    if (p < 3) {
+        const char *e = getenv("RK2928_ACCEL"), *al = getenv("RK2928_ALERT");
+        int a[3] = { 0, 0, -21 }, n = 1;
+
+        if (!(mma.r[7] & 1)) {
+            return v;
+        }
+        if (e) {
+            g_auto(GStrv) g = g_strsplit(e, "/", 0);
+            n = (qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) - mma.t0) / 3000 %
+                g_strv_length(g);
+            sscanf(g[n], "%d,%d,%d", &a[0], &a[1], &a[2]);
+        }
+        v = mma.r[p] = a[p] & 0x3f;
+        if (al && ++mma.reads % atoi(al) == 0) {
+            v = 0x40 | (~v & 0x3f);
+        }
+    }
+    return v;
+}
+
+static void mma_put(uint8_t v)
+{
+    bool ok = mma.ptr == 7 || (mma.ptr > 4 && !(mma.r[7] & 1));
+
+    qemu_log_mask(LOG_UNIMP, "mma7660: %02x=%02x%s at %" PRId64 " ms\n", mma.ptr, v,
+                  ok ? "" : " ignored", qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    if (ok && mma.ptr < 11) {
+        if (mma.ptr == 7 && (v & ~mma.r[7] & 1)) {
+            mma.t0 = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+        }
+        mma.r[mma.ptr] = v;
+    }
+    mma.ptr = (mma.ptr + 1) % 11;
+}
+
 typedef struct RkI2c {
     MemoryRegion mr;
     qemu_irq irq;
     int n, left_addr;
-    int sel;                            /* 0 none, 1 touch, 2 ACT8931, 3 GC0308 */
+    int sel;                            /* 0 none, 1 touch, 2 ACT8931, 3 GC0308, 4 MMA7660 */
     uint32_t r[9], tx[8], rx[8];
 } RkI2c;
 
@@ -942,6 +996,9 @@ static int ri_dev(RkI2c *s, int addr)
     if (sw && s->n == 1 && addr == 0x21 && cam_awake()) {
         return 3;
     }
+    if (sw && s->n == 1 && addr == 0x4c && !getenv("RK2928_NOACCEL")) {
+        return 4;
+    }
     qemu_log_mask(LOG_UNIMP, "i2c%d: addr 0x%02x %s%s%s div 0x%08x\n", s->n,
                   addr, ok ? "ack" : "nak", pads ? "" : " (pads)",
                   sw ? "" : " (GRF)", s->r[1]);
@@ -960,12 +1017,14 @@ static void ri_send(RkI2c *s, int cnt)
                 return;
             }
         } else if (s->left_addr == 1) {
-            *(s->sel == 1 ? &ft.ptr : s->sel == 3 ? &gc.ptr : &act_ptr) = b;
+            *(s->sel == 1 ? &ft.ptr : s->sel == 3 ? &gc.ptr : s->sel == 4 ? &mma.ptr : &act_ptr) = b;
             s->left_addr = 0;
         } else if (s->sel == 2) {
             act[act_ptr++] = b;
         } else if (s->sel == 3) {
             gc_put(b);
+        } else if (s->sel == 4) {
+            mma_put(b);
         } else {
             qemu_log_mask(LOG_UNIMP, "ft: reg 0x%02x = 0x%02x\n", ft.ptr, b);
             ft.r[ft.ptr++] = b;
@@ -981,7 +1040,7 @@ static void ri_recv(RkI2c *s, int cnt)
     if (mode == 1) {                    /* address, register, restart */
         s->sel = ri_dev(s, (s->r[2] & 0xff) >> 1);
         if (s->sel && s->r[3] & (1 << 24)) {
-            *(s->sel == 1 ? &ft.ptr : s->sel == 3 ? &gc.ptr : &act_ptr) = s->r[3];
+            *(s->sel == 1 ? &ft.ptr : s->sel == 3 ? &gc.ptr : s->sel == 4 ? &mma.ptr : &act_ptr) = s->r[3];
         }
     }
     if (!s->sel) {
@@ -990,7 +1049,7 @@ static void ri_recv(RkI2c *s, int cnt)
     }
     memset(s->rx, 0, sizeof(s->rx));
     for (int i = 0; i < cnt && i < 32; i++) {
-        s->rx[i / 4] |= (uint32_t)(s->sel == 1 ? ft_get() : s->sel == 3 ? gc_get() : act[act_ptr++]) << (i % 4 * 8);
+        s->rx[i / 4] |= (uint32_t)(s->sel == 1 ? ft_get() : s->sel == 3 ? gc_get() : s->sel == 4 ? mma_get() : act[act_ptr++]) << (i % 4 * 8);
     }
     s->r[7] |= 1 << 3;
 }
@@ -1042,6 +1101,56 @@ static const MemoryRegionOps ri_ops = {
     .valid.min_access_size = 4, .valid.max_access_size = 4,
 };
 
+/*
+ * Scripted input: RK2928_TCTL=<fifo>. One line is one
+ * frame of 30 ms: "n x y x y" touches, "k 512" sets the ADC of the buttons.
+ */
+typedef struct Adc { MemoryRegion mr; qemu_irq irq; uint32_t ctrl, dly, val[8]; } Adc;
+static Adc adc = { .val = { 641, 1020, 0, 394 } };
+static uint64_t adc_read(void *o, hwaddr a, unsigned sz)
+{
+    return a == 0 ? adc.val[adc.ctrl & 7] : a == 8 ? adc.ctrl : a == 12 ? adc.dly : 0;
+}
+static void adc_write(void *o, hwaddr a, uint64_t v, unsigned sz)
+{
+    if (a == 8) {
+        adc.ctrl = v | (v & 8 ? 0x40 : 0);
+        qemu_set_irq(adc.irq, (adc.ctrl & 0x60) == 0x60);
+    } else if (a == 12) {
+        adc.dly = v;
+    }
+}
+static const MemoryRegionOps adc_ops = {
+    .read = adc_read, .write = adc_write, .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4, .valid.max_access_size = 4,
+};
+static QEMUTimer *tctl_t;
+static void tctl_tick(void *o)
+{
+    static int fd = -1, was;
+    static char b[128]; static int len;
+    char ch;
+    int n = -1, x[2], y[2], k;
+    if (fd < 0) fd = open(getenv("RK2928_TCTL"), O_RDWR | O_NONBLOCK);
+    while (read(fd, &ch, 1) == 1) {
+        if (ch != '\n') { if (len < 127) b[len++] = ch; continue; }
+        b[len] = 0; len = 0;
+        if (sscanf(b, "k %d", &k) == 1) adc.val[1] = k;
+        else if (sscanf(b, "%d %d %d %d %d", &n, x, y, x + 1, y + 1) >= 1 && gpio3.rst_up) {
+            uint32_t old = gpio_pins(&gpio3);
+            memset(&ft.r[3], 0xff, 30);
+            for (int i = 0; i < n && i < 2; i++) ft_point(i, was > i ? 2 : 0, i, x[i], y[i]);
+            for (int i = n; i < was; i++) ft_point(i, 1, i, 0, 0);
+            ft.r[2] = n; was = n;
+            gpio3.in &= ~(1u << TP_INT); gpio_change(&gpio3, old);
+            old = gpio_pins(&gpio3);
+            gpio3.in |= 1u << TP_INT; gpio_change(&gpio3, old);
+        }
+        break;
+    }
+    timer_mod(tctl_t, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30);
+}
+
 static void touch_create(DeviceState *gic)
 {
     static const struct { hwaddr base; int spi; } b[4] = {
@@ -1057,6 +1166,23 @@ static void touch_create(DeviceState *gic)
         memory_region_init_io(&s->mr, NULL, &ri_ops, s, "rk30-i2c", 0x1000);
         memory_region_add_subregion(sys, b[i].base, &s->mr);
     }
+    /* rails as the 3.0 kernel leaves them: the button ADC needs its reference voltage */
+    static const uint8_t rail[7][3] = {
+        { 0x20, 0x22, 57 }, { 0x30, 0x32, 30 }, { 0x40, 0x42, 29 },
+        { 0x50, 0x51, 52 }, { 0x54, 0x55, 36 }, { 0x60, 0x61, 55 }, { 0x64, 0x65, 58 },
+    };
+    for (int i = 0; i < 7; i++) {
+        act[rail[i][0]] = rail[i][2];
+        if (i < 3) act[rail[i][0] + 1] = rail[i][2];
+        act[rail[i][1]] = 0x81;
+    }
+    adc.irq = qdev_get_gpio_in(gic, 17);
+    memory_region_init_io(&adc.mr, NULL, &adc_ops, &adc, "saradc", 0x100);
+    memory_region_add_subregion(sys, 0x2006c000, &adc.mr);
+    if (getenv("RK2928_TCTL")) {
+        tctl_t = timer_new_ms(QEMU_CLOCK_VIRTUAL, tctl_tick, NULL);
+        timer_mod(tctl_t, 1000);
+    }
     gpio3.irq = qdev_get_gpio_in(gic, 39);
     memory_region_init_io(&gpio3.mr, NULL, &gpio_ops, &gpio3, "gpio3", 0x100);
     memory_region_add_subregion(sys, 0x20088000, &gpio3.mr);
@@ -1066,6 +1192,232 @@ static void touch_create(DeviceState *gic)
     ft.r[0xa3] = 0x55;
     ft.r[0xa6] = 0x0e;
     ft.r[0xa8] = 0x79;
+}
+
+/*
+ * Sound part: PL330 at 0x20078000, I2S at 0x10220000
+ * (requests 0 and 1), codec at 0x20030000. The I2S rate follows from the CRU
+ * and I2S registers. What reaches the speaker is written to <RK2928_SND>.pcm
+ * (16 bit stereo); every change of the path is logged as "sound:" with the
+ * reason why nothing is heard. Recording gives a 1 kHz sine, left at half of the
+ * right level, if the ADC, the gates and GRF 0x140 bit 10 are set up.
+ */
+#define AMP_PIN 28
+static struct {
+    MemoryRegion mr, crm;
+    QEMUTimer *t;
+    qemu_irq txreq, rxreq;
+    uint32_t r[12], codec[0x100];
+    uint32_t tx[512], rx[512];        /* deeper than the chip: this PL330 runs ahead of its requests */
+    unsigned th, tc, rh, rc, under, over;
+    int64_t last;
+    double frac, phase, rate;
+    uint64_t played, peak;
+    FILE *f;
+    const char *why, *rwhy;
+} snd;
+
+static double snd_mclk(void)
+{
+    uint32_t *c = cam_cru->r, s2 = c[0x4c / 4], s3 = c[0x50 / 4], fr = c[0x60 / 4];
+    uint32_t *p = &c[s2 & 0x8000 ? 8 : 12];
+    double v = 24e6 * (p[0] & 0xfff) / MAX(p[1] & 0x3f, 1) / MAX(p[0] >> 12 & 7, 1) / MAX(p[1] >> 6 & 7, 1);
+
+    v /= (s3 & 0x7f) + 1;
+    if (c[0xd0 / 4] & (1 << 9) && (s3 >> 8 & 3) < 2) {
+        return 0;
+    }
+    switch (s3 >> 8 & 3) {
+    case 0: return v;
+    case 1: return (c[0xd0 / 4] & (1 << 10)) || !(fr & 0xffff) ? 0 : v * (fr >> 16) / (fr & 0xffff);
+    }
+    return 12e6;
+}
+
+static void snd_req(void)
+{
+    uint32_t d = snd.r[4];
+
+    /* the PL330 model takes "busy", the opposite of a request */
+    qemu_set_irq(snd.txreq, !((d & 0x100) && snd.tc <= (d & 0x1f)));
+    qemu_set_irq(snd.rxreq, !((d & 0x1000000) && snd.rc > 128 + (d >> 16 & 0x1f)));
+}
+
+static const char *snd_silent(void)
+{
+    uint32_t pw = snd.codec[0xc];
+
+    if (cam_cru->r[0xe4 / 4] & (1 << 14)) return "codec clock gate closed";
+    if (pw & 1) return "codec off";
+    if (pw & 0x30) return "DAC off";
+    if (snd.codec[0xe] & 3) return "DAC muted";
+    return NULL;
+}
+
+static void snd_tick(void *o)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint32_t ckr = snd.r[2];
+    double mclk = cam_cru->r[0xec / 4] & 4 ? 0 : snd_mclk();
+    double rate = mclk / ((ckr >> 16 & 0xff) + 1) / ((ckr & 0xff) + 1);
+    const char *why = NULL, *rw = NULL;
+    bool amp = (gpio3.ddr & gpio3.dr) >> AMP_PIN & 1;
+    int n;
+
+    timer_mod(snd.t, now + 200000);
+    if (ckr & (1 << 27)) rate = 0;
+    if (!(snd.r[7] & 1)) why = "I2S stopped";
+    else if (!rate) why = "I2S has no clock";
+    else if (!(why = snd_silent()) && !amp) why = "amplifier off, headphones only";
+    if (why != snd.why) {
+        qemu_log_mask(LOG_UNIMP, "sound: at %d ms: %s, %.1f Hz, played %" PRIu64 " underruns %u lost %u peak %" PRIu64 "\n",
+                      (int)(now / SCALE_MS), why ? why : "speaker on", rate, snd.played, snd.under, snd.over, snd.peak);
+        snd.why = why;
+        snd.peak = 0;
+    }
+    snd.frac += (now - snd.last) * rate / 1e9;
+    snd.last = now;
+    n = snd.frac;
+    snd.frac -= n;
+    if (!(snd.r[7] & 3) || !rate) {
+        return;
+    }
+    if (snd.r[7] & 2) {
+        uint32_t pw = snd.codec[0xc];
+        if (pw & 0xf) rw = "microphone path off";
+        else if (!(grf_bank->r[0x140 / 4] & 0x400)) rw = "I2S input is not the codec";
+        if (rw != snd.rwhy) {
+            qemu_log_mask(LOG_UNIMP, "sound: recording: %s\n", rw ? rw : "on");
+            snd.rwhy = rw;
+        }
+    }
+    while (n-- > 0) {
+        if (snd.r[7] & 1) {
+            uint32_t w = 0;
+            if (snd.tc) {
+                w = snd.tx[snd.th];
+                snd.th = (snd.th + 1) % 512;
+                snd.tc--;
+                snd.played++;
+                snd.peak = MAX(snd.peak, abs((int16_t)w));
+                if (!why && snd.f) {
+                    fwrite(&w, 4, 1, snd.f);
+                }
+            } else if (snd.r[4] & 0x100) {
+                snd.under++;
+            }
+        }
+        if ((snd.r[7] & 2) && (snd.r[4] & 0x1000000)) {
+            if (snd.rc < 512) {
+                int v = rw ? 0 : 16000 * sin(snd.phase);
+                snd.rx[(snd.rh + snd.rc++) % 512] = (uint16_t)(v / 2) | (uint32_t)v << 16;
+            } else {
+                snd.over++;
+            }
+            snd.phase = fmod(snd.phase + 2 * M_PI * 1000 / rate, 2 * M_PI);
+        }
+        if (n % 4 == 0) {
+            snd_req();
+        }
+    }
+    snd_req();
+}
+
+static uint64_t snd_read(void *o, hwaddr a, unsigned sz)
+{
+    if (a == 0x0c) {
+        return snd.tc;
+    }
+    if (a == 0x28 && snd.rc) {
+        uint32_t v = snd.rx[snd.rh];
+        snd.rh = (snd.rh + 1) % 512;
+        snd.rc--;
+        snd_req();
+        return v;
+    }
+    return a < 0x24 ? snd.r[a / 4] : 0;
+}
+
+static void snd_write(void *o, hwaddr a, uint64_t v, unsigned sz)
+{
+    if (a == 0x24) {
+        if (snd.tc < 512) {
+            snd.tx[(snd.th + snd.tc++) % 512] = v;
+        } else {
+            snd.over++;
+        }
+        snd_req();
+        return;
+    }
+    qemu_log_mask(LOG_UNIMP, "i2s: +0x%02x = 0x%08x\n", (unsigned)a, (unsigned)v);
+    if (a == 0x20) {                    /* clear: done at once */
+        if (v & 1) snd.tc = 0;
+        if (v & 2) snd.rc = 0;
+        snd_req();
+    } else if (a < 0x24) {
+        snd.r[a / 4] = v;
+        snd_req();
+    }
+}
+
+static const MemoryRegionOps snd_ops = {
+    .read = snd_read, .write = snd_write, .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4, .valid.max_access_size = 4,
+};
+
+static uint64_t codec_read(void *o, hwaddr a, unsigned sz)
+{
+    return cam_cru->r[0xe4 / 4] & (1 << 14) ? 0 : snd.codec[a / 4 & 0xff];
+}
+
+static void codec_write(void *o, hwaddr a, uint64_t v, unsigned sz)
+{
+    qemu_log_mask(LOG_UNIMP, "codec: at %d ms: reg 0x%02x = 0x%02x\n",
+                  (int)qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL), (unsigned)a / 4, (unsigned)v);
+    if (!(cam_cru->r[0xe4 / 4] & (1 << 14))) {
+        snd.codec[a / 4 & 0xff] = v;
+    }
+}
+
+static const MemoryRegionOps codec_ops = {
+    .read = codec_read, .write = codec_write, .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4, .valid.max_access_size = 4,
+};
+
+static void snd_create(DeviceState *gic)
+{
+    DeviceState *dev = qdev_new("pl330"), *or = qdev_new(TYPE_OR_IRQ);
+    SysBusDevice *b = SYS_BUS_DEVICE(dev);
+
+    object_property_set_link(OBJECT(dev), "memory", OBJECT(get_system_memory()), &error_fatal);
+    qdev_prop_set_uint8(dev, "num_events", 16);
+    qdev_prop_set_uint8(dev, "num_chnls", 8);
+    qdev_prop_set_uint8(dev, "num_periph_req", 32);
+    qdev_prop_set_uint8(dev, "data_width", 64);
+    qdev_prop_set_uint16(dev, "data_buffer_dep", 64);
+    sysbus_realize_and_unref(b, &error_fatal);
+    sysbus_mmio_map(b, 0, 0x20078000);
+    object_property_set_int(OBJECT(or), "num-lines", 16, &error_fatal);
+    qdev_realize_and_unref(or, NULL, &error_fatal);
+    sysbus_connect_irq(b, 0, qdev_get_gpio_in(gic, 1));
+    for (int i = 0; i < 16; i++) {
+        sysbus_connect_irq(b, i + 1, qdev_get_gpio_in(or, i));
+    }
+    qdev_connect_gpio_out(or, 0, qdev_get_gpio_in(gic, 0));
+    snd.txreq = qdev_get_gpio_in(dev, 0);
+    snd.rxreq = qdev_get_gpio_in(dev, 1);
+    snd.codec[0xc] = 0x3f;
+    snd.why = "";
+    if (getenv("RK2928_SND")) {
+        g_autofree char *n = g_strdup_printf("%s.pcm", getenv("RK2928_SND"));
+        snd.f = fopen(n, "wb");
+    }
+    memory_region_init_io(&snd.mr, NULL, &snd_ops, NULL, "i2s", 0x2000);
+    memory_region_add_subregion(get_system_memory(), 0x10220000, &snd.mr);
+    memory_region_init_io(&snd.crm, NULL, &codec_ops, NULL, "acodec", 0x4000);
+    memory_region_add_subregion(get_system_memory(), 0x20030000, &snd.crm);
+    snd.t = timer_new_ns(QEMU_CLOCK_VIRTUAL, snd_tick, NULL);
+    timer_mod(snd.t, 1000000);
 }
 
 static void rk2928_init(MachineState *m)
@@ -1145,6 +1497,7 @@ static void rk2928_init(MachineState *m)
     if (full) {
         touch_create(mp);
         cif_create(mp, cam);
+        snd_create(mp);
         dwmmc_create(mp, 0x10214000, qdev_get_gpio_in(mp, 14));
         /* USB host port; the PHY, its GRF bits and the port power are not modelled */
         DeviceState *usb = qdev_new(TYPE_DWC2_USB);
