@@ -4,9 +4,9 @@
 
 ## Result on our tablet
 
-6.1 (stage 7) is in the `boot` partition and starts at every power-on. The factory 3.0 kernel is in `recovery` as the spare system.
+6.1 is in the `boot` partition and starts at every power-on. It was stage 7 at first; now it is stage 13 with `NAND_AREA=yes`, and [Debian 13 runs from the NAND](nand.md#debian-in-the-nand). The factory 3.0 kernel is in `recovery` as the spare system.
 
-With the third version of the start code ([`prep.c`](../nand/recovery/prep.c)), six restarts in a row and then three starts after the power had been removed all worked, with SD card and Wi-Fi. Log: [`logs/board-main-system-starts.log`](../logs/board-main-system-starts.log). The published code builds the same `prep.bin`, byte for byte. That kernel did not have patch 0066 yet.
+With the third version of the start code ([`prep.c`](../nand/recovery/prep.c)), six restarts in a row and then three starts after the power had been removed all worked, with SD card and Wi-Fi. Log: [`logs/board-main-system-starts.log`](../logs/board-main-system-starts.log). The published code builds the same `prep.bin`, byte for byte. Stage 13 kernels were written the same way later: 12 starts with Debian 13 from the card, one of them after a power cut, and the starts from the NAND in [`logs/board-nand-debian-starts.txt`](../logs/board-nand-debian-starts.txt).
 
 ## Ways back to 3.0
 

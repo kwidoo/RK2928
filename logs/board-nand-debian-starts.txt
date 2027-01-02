@@ -1,0 +1,172 @@
+# UART, 2027-01-01 from 18:05: start from the NAND with the kernel from RAM, boot written, then normal starts from the NAND, back to the card, and the NAND again. Shortened, addresses removed.
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+[    7.800769] ubi0: attached mtd1 (name "debian", size 3188 MiB)
+[    7.851701] ubi0: good PEBs: 3178, bad PEBs: 10, corrupted PEBs: 0
+[    8.953381] UBIFS (ubi0:0): UBIFS: mounted UBI device 0, volume 0, name "debian", R/O mode
+R104-MAIN: system nand 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the NAND
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+[    0.000000] Linux version 3.0.36+ (bx@bx-desktop) (gcc version 4.4.3 (GCC) ) #185 PREEMPT Tue Feb 19 11:48:36 CST 2013
+R104-WRITE: loader is ready, version that only READS
+R104-WRITE: parameter sum 0d66754f right, read errors 00000000
+R104-WRITE: boot, as 3.0 sum 77356880 OTHER, read errors 00000000
+R104-WRITE: boot, as 6.1 sum 7fb24368 OTHER, read errors 00000000
+R104-WRITE: recovery, as 3.0 sum 689d43cf right, read errors 00000000
+R104-WRITE: recovery, as 6.1 sum 36602bd6 OTHER, read errors 00000000
+R104-WRITE: READ TEST OK, nothing written
+R104-WRITE: restart, 3.0 follows
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003ff
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+R104-MAIN: system /trixie 
+R104-MAIN: no etc/securetty on the card
+--- Debian 13.8, changes go to the card
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+[    0.000000] Linux version 3.0.36+ (bx@bx-desktop) (gcc version 4.4.3 (GCC) ) #185 PREEMPT Tue Feb 19 11:48:36 CST 2013
+R104-WRITE: loader is ready, version that writes 6.1 to BOOT
+R104-WRITE: parameter sum 0d66754f right, read errors 00000000
+R104-WRITE: boot, as 3.0 sum 77356880 OTHER, read errors 00000000
+R104-WRITE: boot, as 6.1 sum 7fb24368 OTHER, read errors 00000000
+R104-WRITE: recovery, as 3.0 sum 689d43cf right, read errors 00000000
+R104-WRITE: recovery, as 6.1 sum 36602bd6 OTHER, read errors 00000000
+R104-WRITE: writing, do not remove power
+R104-WRITE: erase calls 00000001 program calls 00000200
+R104-WRITE: written partition sum eba97ab8 right, read errors 00000000, different pieces 00000000
+R104-WRITE: rest of the blocks sum e07f66bf right, read errors 00000000, different pieces 00000000
+R104-WRITE: parameter sum 0d66754f right, read errors 00000000
+R104-WRITE: 3.0 in the other partition sum 689d43cf right, read errors 00000000
+R104-WRITE: WRITTEN AND VERIFIED
+R104-WRITE: restart, 3.0 follows
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003ff
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+R104-MAIN: system /trixie 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the card
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003fc
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+[    8.500140] ubi0: attached mtd1 (name "debian", size 3188 MiB)
+[    8.562255] ubi0: good PEBs: 3178, bad PEBs: 10, corrupted PEBs: 0
+[    9.706585] UBIFS (ubi0:0): UBIFS: mounted UBI device 0, volume 0, name "debian", R/O mode
+R104-MAIN: system nand 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the NAND
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003fb
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+[    8.495125] ubi0: attached mtd1 (name "debian", size 3188 MiB)
+[    8.556826] ubi0: good PEBs: 3178, bad PEBs: 10, corrupted PEBs: 0
+[    9.662516] UBIFS (ubi0:0): UBIFS: mounted UBI device 0, volume 0, name "debian", R/O mode
+R104-MAIN: system nand 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the NAND
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003fd
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+[    8.496624] ubi0: attached mtd1 (name "debian", size 3188 MiB)
+[    8.558413] ubi0: good PEBs: 3178, bad PEBs: 10, corrupted PEBs: 0
+[    9.625065] UBIFS (ubi0:0): UBIFS: mounted UBI device 0, volume 0, name "debian", R/O mode
+R104-MAIN: system nand 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the NAND
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+[    0.000000] Linux version 3.0.36+ (bx@bx-desktop) (gcc version 4.4.3 (GCC) ) #185 PREEMPT Tue Feb 19 11:48:36 CST 2013
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003ff
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+R104-MAIN: system /trixie 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the card
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up
+R104-NAND: 6.1 image started by the loader, r1 00000b70 r2 60000800
+R104-NAND: key channel 000003fc
+R104-NAND: LDO registers changed 00000000
+R104-NAND: logic voltage set as under 3.0
+R104-NAND: clocks and pads set, starting Linux
+[    0.000000] Linux version 6.1.197-r104-stage13 (r104@stage13) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 2026-12-30 00:00:00 UTC
+R104-MAIN: init started
+[    8.496719] ubi0: attached mtd1 (name "debian", size 3188 MiB)
+[    8.558588] ubi0: good PEBs: 3178, bad PEBs: 10, corrupted PEBs: 0
+[    9.585750] UBIFS (ubi0:0): UBIFS: mounted UBI device 0, volume 0, name "debian", R/O mode
+R104-MAIN: system nand 
+R104-MAIN: no etc/securetty in this system
+--- Debian 13.8, changes go to the NAND
+R104-MAIN: starting Debian /sbin/init
+R104-MAIN: Debian reached rc.local, self-check
+R104-MAIN: camera found, picture on the screen: /r104/cam live 60
+R104-MAIN: Wi-Fi OK, ssh to <ip>
+R104-MAIN: OK, self-check finished
+R104-MAIN: login on this port opens now; kernel messages below error level go to dmesg only
+R104-MAIN: keyboard on the screen: swipe up from the lower edge or volume up

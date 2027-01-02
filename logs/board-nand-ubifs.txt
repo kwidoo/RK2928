@@ -1,0 +1,50 @@
+# First UBIFS trial on the board, 2027-01-01. Repeated kernel lines removed.
+guard save: 12539 pages, unreadable 62, saved; 19 s
+block 954 of the area is bad
+block 955 of the area is bad
+block 1140 of the area is bad
+block 1275 of the area is bad
+block 1341 of the area is bad
+block 1437 of the area is bad
+block 1624 of the area is bad
+block 2193 of the area is bad
+block 2743 of the area is bad
+block 3123 of the area is bad
+mtd1: 3188 blocks of 1024 KiB, page 8192, bad 10, the others are erased, erase failures 0
+ubi0: 3178 blocks, LEB 1032192, free 3088, bad 10, reserve for bad 86, largest erase count 0
+ubi0: 3178 blocks, LEB 1032192, free 0, bad 10, reserve for bad 86, largest erase count 1
+rounds over
+CHECK: sums 20, wrong 0, last As27
+ubi0:debian     2.8G  161M  2.7G   6% /run/nand
+detached
+bits: 25451 pages with data, unreadable 0, corrected bits mean 0.27, max 9 of 320 (block 151 page 0)
+pages with 0..6 and more bits: 21332 2478 876 446 212 76 21 10; 57 s
+guard: block 24 page 10 not readable now
+guard compare: 12539 pages, unreadable 63, nothing changed; 20 s
+-- uptime 232.38, Fri Jan  1 14:26:04 UTC 2027
+TRIAL: first is over
+
+# After a restart through 3.0
+ubi0: 3178 blocks, LEB 1032192, free 0, bad 10, reserve for bad 86, largest erase count 2
+CHECK: sums 20, wrong 0, last As27
+ubi0:debian     2.8G  161M  2.7G   6% /run/nand
+big0: OK
+big1: OK
+big2: OK
+big3: OK
+big4: OK
+big5: OK
+big6: OK
+big7: OK
+big8: OK
+big9: OK
+160 MiB read and summed in 26 s
+detached
+bits: 33015 pages with data, unreadable 0, corrected bits mean 0.23, max 9 of 320 (block 151 page 0)
+pages with 0..6 and more bits: 28404 2849 898 482 255 77 32 18; 37 s
+-- uptime 122.10, Fri Jan  1 14:39:54 UTC 2027
+[   56.036860] ubi0: good PEBs: 3178, bad PEBs: 10, corrupted PEBs: 0
+[   56.036891] ubi0: available PEBs: 0, total reserved PEBs: 3178, PEBs reserved for bad PEB handling: 86
+TRIAL: again is over
+guard: block 25 page 12 not readable now
+guard compare: 12539 pages, unreadable 63, nothing changed; 10 s

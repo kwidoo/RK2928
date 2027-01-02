@@ -2,10 +2,10 @@
 # Builds everything in Docker (debian:bookworm): zImage-dtb, the RAM boot module and, for stage 6 and later,
 # the image for the NAND boot partition.
 # Sources and objects live in the Docker volume rk2928-linux61, because the kernel tree needs a
-# case-sensitive file system (macOS has none by default). Usage: [STAGE=6] docker-build.sh [out dir]
+# case-sensitive file system (macOS has none by default). Usage: [STAGE=6] [NAND_AREA=yes] docker-build.sh [out dir]
 set -eu
 D=$(cd "$(dirname "$0")/.." && pwd); O=${1:-$D/out}; mkdir -p "$O"; O=$(cd "$O" && pwd)
-docker run --rm -e STAGE="${STAGE:-6}" -v rk2928-linux61:/w -v "$D":/kit:ro -v "$O":/res debian:bookworm sh -euc '
+docker run --rm -e STAGE="${STAGE:-6}" -e NAND_AREA="${NAND_AREA:-}" -v rk2928-linux61:/w -v "$D":/kit:ro -v "$O":/res debian:bookworm sh -euc '
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends build-essential gcc-arm-linux-gnueabihf libc6-dev-armhf-cross flex bison libssl-dev bc cpio kmod python3 perl curl ca-certificates patch git make xz-utils zstd rsync >/dev/null
 cd /w

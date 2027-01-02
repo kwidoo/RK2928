@@ -24,7 +24,9 @@ All results are from the R104. "Board" means that it was seen on the real tablet
 | 0050, 0051 | accelerometer |
 | 0061, 0062 | writable SD card, stage 7 |
 | 0065 | the clock of the PWM block stays on |
-| 0066 | timer fix, **not run on the board yet** |
+| 0066 | timer fix |
+| 0067 to 0073 | NAND for UBI: SLC mode, write area, timing, see [nand.md](nand.md#ubi-and-ubifs) |
+| 0074 | stage 13 |
 
 These patches are made for this board and are not in the form that the kernel maintainers ask for.
 
@@ -77,9 +79,9 @@ RTL8188CUS works with `rtl8192cu`: 72 Mbit/s link, about 3 MB/s over SSH. It too
 
 [`kernel/r104-kbd.c`](../kernel/r104-kbd.c) draws a keyboard on the framebuffer for the text console, without X. Swipe up from the lower edge or press "volume up" to show it; the console gets shorter meanwhile. It types with `TIOCSTI`, so it needs root and works only in the text console. English layout only.
 
-## Timer (emulator)
+## Timer
 
-The system timer of the RK2928 sometimes misses a restart. The next interrupt then comes 179 s later: `sleep`, uptime and load stand still for about three minutes and go on by themselves, while SSH still answers. We saw this once on the board ([log](../logs/board-timer-freeze.txt)). Patch 0066 reads the counter back and tries again, as the factory kernel does. **It was tested in the emulator only.** If a kernel without it freezes, wait four minutes before you remove power.
+The system timer of the RK2928 sometimes misses a restart. The next interrupt then comes 179 s later: `sleep`, uptime and load stand still for about three minutes and go on by themselves, while SSH still answers. We saw this once on the board ([log](../logs/board-timer-freeze.txt)). Patch 0066 reads the counter back and tries again, as the factory kernel does. In the emulator this cures the fault. On the board every kernel since 2027-01-01 16:00 has the patch and we have seen no freeze, but the fault is rare, so this proves little. If a kernel without it freezes, wait four minutes before you remove power.
 
 ## Power (partly on the board)
 

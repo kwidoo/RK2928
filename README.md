@@ -11,7 +11,8 @@ Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip 
 | Serial console, timers, interrupts, clocks | works |
 | SD card | works, reading and writing |
 | Debian 8 from the SD card | works, as a normal system or with changes kept in RAM |
-| Debian 13 from the SD card | works, two starts from RAM; [not yet the default system](docs/debian13.md) |
+| Debian 13 from the SD card | works, also as the default system, see [debian13.md](docs/debian13.md) |
+| Debian 13 from the NAND (UBIFS, 2.8 GB) | works, the default system on our tablet since 2027-01-01; [what is not proven yet](docs/nand.md#what-is-not-proven) |
 | USB host and RTL8188CUS Wi-Fi, SSH | works |
 | Display 1024x600, backlight | works, plain framebuffer without 3D |
 | Touchscreen FT5406 | works |
@@ -21,13 +22,13 @@ Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip 
 | Accelerometer MMA7660 | works, checked upright only |
 | On-screen keyboard for the text console | works |
 | ACT8931 readings, charger, power key, restart | works, see the [notes on restart](docs/drivers.md#power-partly-on-the-board) |
-| NAND | reading works; writing worked in a test on two empty blocks, and is off in the normal builds |
+| NAND | reading works; writing with UBI and UBIFS works in one area, and only in builds with `NAND_AREA=yes` |
 | Start from the RAM of the 3.0 kernel | works |
 | Start from the NAND at power-on | works: 6.1 in `boot`, 3.0 as the spare in `recovery` |
 | Power off | emulator only |
 | Start by our own SD card loader | emulator only |
-| Fix for a rare 3 minute freeze of the system timer (patch 0066) | emulator only |
-| Debian 13 as the default system, Debian in the NAND | not finished |
+| Fix for a rare 3 minute freeze of the system timer (patch 0066) | in use, no freeze seen since; that it cures the fault is shown in the emulator only |
+| UBIFS after a power cut during writing | emulator only |
 | RTC, GPU, video codec, suspend, CPU frequency scaling | not done |
 
 ## Quick start
@@ -48,10 +49,10 @@ Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip 
 | [building.md](docs/building.md) | build, stages, root file system |
 | [ram-boot.md](docs/ram-boot.md) | start 6.1 from the running 3.0 kernel |
 | [nand-boot.md](docs/nand-boot.md) | 6.1 as the main system in the NAND, and the ways back |
-| [debian13.md](docs/debian13.md) | Debian 13 next to Debian 8, in progress |
+| [debian13.md](docs/debian13.md) | Debian 13 next to Debian 8, and the choice between them |
 | [sd-loader.md](docs/sd-loader.md) | our own loader on an SD card |
 | [drivers.md](docs/drivers.md) | patches, findings and traps for each driver |
-| [nand.md](docs/nand.md) | NAND controller, chip, ECC trap |
+| [nand.md](docs/nand.md) | NAND controller, chip, ECC trap, UBIFS, Debian in the NAND |
 | [emulation.md](docs/emulation.md) | QEMU and Unicorn models |
 
 ## Folders
@@ -62,7 +63,7 @@ Kernel patches, boot tools and hardware notes for running Linux 6.1 on Rockchip 
 | `dts/` | the resulting device trees, for reading |
 | `kernel/` | build scripts, initramfs, test programs, Wi-Fi firmware |
 | `ram-boot/` | the RAM boot module and its script |
-| `nand/` | copy tools, the image for the NAND, the first write test |
+| `nand/` | copy tools, the image for the NAND |
 | `debian13/` | scripts that build and install Debian 13 |
 | `sd-loader/` | SD card loader |
 | `camera/`, `bootrom/` | small tools for the factory 3.0 kernel |

@@ -1,0 +1,32 @@
+#!/bin/sh
+# system | system nand [once] | system 13 [once] | system 8 : which Debian the next start of 6.1 uses.
+#   nand  Debian 13 in the NAND; "once": the start after that is Debian 13 on the card
+#   13    Debian 13 on the card; "once": the start after that is Debian 8
+# 3.0 always starts Debian 8. The mark is /trixie/.r104-next on the card; no mark: Debian 8. Without the card 6.1 tries the NAND.
+R=$(awk '$2=="/" {t=$3} END {print t}' /proc/mounts); M=
+case "$R" in
+ubifs)
+	M=/run/r104-card; mkdir -p $M; mount -t ext4 -o noatime /dev/mmcblk0p2 $M 2>/dev/null || { M=; C=1; }
+	[ -z "$M" ] || trap 'umount $M' EXIT
+	F=$M/trixie/.r104-next ;;
+*) if [ -d /trixie/etc ]; then F=/trixie/.r104-next; else F=/.r104-next; fi ;;
+esac
+echo "running: Debian $(cat /etc/debian_version) $(case "$R" in ubifs) echo "in the NAND" ;; overlay) echo "on the card, changes in RAM" ;; *) echo "on the card" ;; esac)"
+[ -z "$C" ] || { echo "no SD card: 6.1 starts from the NAND, nothing to set"; [ -z "$1" ]; exit; }
+if [ -n "$1" ] && [ "$R" = overlay ]; then echo "changes are in RAM in this start, set it from Debian 8"; exit 1; fi
+set_mark() { echo "$1" > $F.new && sync && mv $F.new $F && sync; }
+case "$1 ${2:-}" in
+' ') ;;
+'nand '|'nand once')
+	grep -qs '"debian"' /proc/mtd || { echo "this kernel has no area for Debian in the NAND"; exit 1; }
+	set_mark "nand${2:+ once}" ;;
+'13 ') set_mark always ;;
+'13 once') set_mark once ;;
+'8 ') rm -f $F && sync ;;
+*) echo "usage: system [nand [once] | 13 [once] | 8]"; exit 1 ;;
+esac || { echo "cannot write $F"; exit 1; }
+case "$(cat $F 2>/dev/null)" in
+'nand once') n="13 in the NAND, once, then 13 on the card" ;; nand*) n="13 in the NAND" ;;
+always*) n="13 on the card" ;; once*) n="13 on the card, once, then 8" ;; *) n=8 ;;
+esac
+echo "next start of 6.1: Debian $n"

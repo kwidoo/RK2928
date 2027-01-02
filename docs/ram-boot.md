@@ -1,6 +1,6 @@
 # Starting Linux 6.1 from RAM
 
-**Works on the board.** This is the safest way to try 6.1: starting it writes nothing to the NAND or the SD card, and a power cycle brings the old system back. Stages up to 6 never write to the card. Stages 7 and 13 use it as a normal disk.
+**Works on the board.** This is the safest way to try 6.1: starting it writes nothing to the NAND or the SD card, and a power cycle brings the old system back. Stages up to 6 never write to the card. Stages 7 and 13 use it as a normal disk. Stage 13 with `NAND_AREA=yes` can also write to one area of the NAND.
 
 ## How it works
 
@@ -41,7 +41,7 @@ sh ram-boot/start.sh out/r104_boot.ko go       # reboots into 6.1
 | `Booting Linux on physical CPU 0x0` | 6.1 is running |
 | `R104-STAGE6: OK, self-check finished` | the end of the self-check, `R104-MAIN` in stages 7 and 13 |
 
-The image must fit in 4 MiB, the largest block that the 3.0 kernel can allocate. Stage 7 takes about 3.7 MB. The NAND partitions do not have this limit.
+The image must fit in 4 MiB, the largest block that the 3.0 kernel can allocate. Stage 7 takes about 3.7 MB, stage 13 with `NAND_AREA=yes` 3.94 MB. The NAND partitions do not have this limit.
 
 A real log: [`logs/board-first-boot.log`](../logs/board-first-boot.log).
 

@@ -1,0 +1,80 @@
+From 8980a9147fa6c3aca58adfc17d4dd6e73f88d668 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:50:15 +0000
+Subject: [PATCH 68/73] mtd: rawnand: hynix: page pairing of H27UCG8T2A
+
+Needed for slc-mode partitions. Order of the lower pages as the vendor's loader
+uses it, checked on the R104: only lower pages written, corrected bits about 0.
+
+Signed-off-by: Claude <noreply@anthropic.com>
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mtd/nand/raw/nand_hynix.c | 44 +++++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/nand_hynix.c b/drivers/mtd/nand/raw/nand_hynix.c
+index 4814cf3db..ea2fff07c 100644
+--- a/drivers/mtd/nand/raw/nand_hynix.c
++++ b/drivers/mtd/nand/raw/nand_hynix.c
+@@ -834,6 +834,46 @@ static int h27ucg8t2etrbc_init(struct nand_chip *chip)
+ 	return 0;
+ }
+ 
++/*
++ * 20 nm A die: lower pages 0, 1, 2, 3, 6, 7, 10, 11 ... 250, 251, the upper page
++ * is 6 pages after its lower one, in the first and the last pair 4 pages.
++ */
++static int hynix_dist6_get_info(struct mtd_info *mtd, int page,
++				struct mtd_pairing_info *info)
++{
++	int last = mtd_wunit_per_eb(mtd) - 2;
++
++	if (page < 2 || ((page & 2) && page < last)) {
++		info->group = 0;
++		info->pair = page / 4 * 2 + page % 4;
++	} else {
++		info->group = 1;
++		info->pair = page < last ? (page / 4 - 1) * 2 + page % 4 :
++					   page / 2 - 1 + (page & 1);
++	}
++
++	return 0;
++}
++
++static int hynix_dist6_get_wunit(struct mtd_info *mtd,
++				 const struct mtd_pairing_info *info)
++{
++	int pairs = mtd_wunit_per_eb(mtd) / 2, pair = info->pair;
++
++	if (!info->group)
++		return pair < 2 ? pair : (pair - 2) / 2 * 4 + 2 + (pair & 1);
++	if (pair >= pairs - 2)
++		return pairs * 2 - 2 + (pair & 1);
++
++	return (pair / 2 + 1) * 4 + (pair & 1);
++}
++
++static const struct mtd_pairing_scheme hynix_dist6_pairing_scheme = {
++	.ngroups = 2,
++	.get_info = hynix_dist6_get_info,
++	.get_wunit = hynix_dist6_get_wunit,
++};
++
+ static int hynix_nand_init(struct nand_chip *chip)
+ {
+ 	struct hynix_nand *hynix;
+@@ -855,6 +895,10 @@ static int hynix_nand_init(struct nand_chip *chip)
+ 		chip->ops.choose_interface_config =
+ 			h27ucg8t2atrbc_choose_interface_config;
+ 
++	if (!memcmp(chip->id.data, "\xad\xde\x94\xda\x74", 5) &&
++	    nand_to_mtd(chip)->writesize == SZ_8K)
++		mtd_set_pairing_scheme(nand_to_mtd(chip), &hynix_dist6_pairing_scheme);
++
+ 	if (!strncmp("H27UCG8T2ETR-BC", chip->parameters.model,
+ 		     sizeof("H27UCG8T2ETR-BC") - 1))
+ 		h27ucg8t2etrbc_init(chip);
+-- 
+2.43.0
+

@@ -1,0 +1,49 @@
+From 3debeab3035ea9a6c7c1232c91e2a891667341c1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:50:16 +0000
+Subject: [PATCH 71/73] ARM: configs: R104: fragment for UBI and UBIFS in the
+ NAND
+
+Signed-off-by: Claude <noreply@anthropic.com>
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/configs/rk2928_r104_stage7.config |  2 +-
+ arch/arm/configs/rk2928_r104_ubi.config    | 12 ++++++++++++
+ 2 files changed, 13 insertions(+), 1 deletion(-)
+ create mode 100644 arch/arm/configs/rk2928_r104_ubi.config
+
+diff --git a/arch/arm/configs/rk2928_r104_stage7.config b/arch/arm/configs/rk2928_r104_stage7.config
+index a6261a6e3..0cf7c7727 100644
+--- a/arch/arm/configs/rk2928_r104_stage7.config
++++ b/arch/arm/configs/rk2928_r104_stage7.config
+@@ -238,7 +238,7 @@ CONFIG_MTD_NAND_ROCKCHIP=y
+ CONFIG_MTD_NAND_ROCKCHIP_RDONLY=y
+ # CONFIG_MTD_BLOCK is not set
+ # CONFIG_MTD_BLOCK_RO is not set
+-# CONFIG_MTD_UBI is not set
++# UBI: only with rk2928_r104_ubi.config on top
+ # CONFIG_FTL is not set
+ 
+ # Accelerometer: MMA7660 on I2C1, read through IIO
+diff --git a/arch/arm/configs/rk2928_r104_ubi.config b/arch/arm/configs/rk2928_r104_ubi.config
+new file mode 100644
+index 000000000..23302da89
+--- /dev/null
++++ b/arch/arm/configs/rk2928_r104_ubi.config
+@@ -0,0 +1,12 @@
++# On top of stage 7: the area for Debian in the NAND can be written, UBI and UBIFS
++CONFIG_MTD_NAND_ROCKCHIP_AREA=y
++CONFIG_MTD_PARTITIONED_MASTER=y
++CONFIG_MTD_UBI=y
++CONFIG_UBIFS_FS=y
++CONFIG_UBIFS_FS_ADVANCED_COMPR=y
++# CONFIG_UBIFS_FS_LZO is not set
++# CONFIG_UBIFS_FS_ZLIB is not set
++CONFIG_UBIFS_FS_ZSTD=y
++CONFIG_UBIFS_FS_XATTR=y
++CONFIG_MISC_FILESYSTEMS=y
++CONFIG_MTD_OF_PARTS=y
+-- 
+2.43.0
+

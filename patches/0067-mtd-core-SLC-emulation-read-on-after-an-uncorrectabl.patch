@@ -1,0 +1,60 @@
+From 91bf41137be77b39cb7e4df85c7a685525dbdc51 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:50:15 +0000
+Subject: [PATCH 67/73] mtd: core: SLC emulation: read on after an
+ uncorrectable page
+
+mtd_io_emulated_slc() gave up at the first page with an ECC error and returned
+less data than asked for. A plain read gives all the data and -EBADMSG. UBI
+turned the short read into -EIO, and UBIFS could not recover after a power cut:
+the volume did not mount any more.
+
+Signed-off-by: Claude <noreply@anthropic.com>
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mtd/mtdcore.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/mtdcore.c b/drivers/mtd/mtdcore.c
+index 93280c553..e53cee764 100644
+--- a/drivers/mtd/mtdcore.c
++++ b/drivers/mtd/mtdcore.c
+@@ -1625,6 +1625,7 @@ static int mtd_io_emulated_slc(struct mtd_info *mtd, loff_t start, bool read,
+ 	unsigned int wunit, oobavail;
+ 	struct mtd_pairing_info info;
+ 	int max_bitflips = 0;
++	bool eccerr = false;
+ 	u32 ebofs, pageofs;
+ 	loff_t base, pos;
+ 
+@@ -1662,6 +1663,17 @@ static int mtd_io_emulated_slc(struct mtd_info *mtd, loff_t start, bool read,
+ 			ret = mtd_write_oob_std(mtd, pos + pageofs, &adjops);
+ 		}
+ 
++		/*
++		 * An uncorrectable page must not end the read: as with a plain
++		 * read, the caller gets all the data and -EBADMSG. UBIFS needs
++		 * this to recover after a power cut.
++		 */
++		if (read && mtd_is_eccerr(ret) &&
++		    (adjops.retlen || adjops.oobretlen)) {
++			eccerr = true;
++			ret = 0;
++		}
++
+ 		if (ret < 0)
+ 			return ret;
+ 
+@@ -1675,7 +1687,7 @@ static int mtd_io_emulated_slc(struct mtd_info *mtd, loff_t start, bool read,
+ 		info.pair++;
+ 	}
+ 
+-	return max_bitflips;
++	return eccerr ? -EBADMSG : max_bitflips;
+ }
+ 
+ int mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
+-- 
+2.43.0
+

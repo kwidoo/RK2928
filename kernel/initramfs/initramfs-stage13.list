@@ -19,3 +19,8 @@ file /stage5/r104/accel @HERE@/stage6/accel 0755 0 0
 file /stage5/r104/kbd @OUT@/r104-kbd-armhf 0755 0 0
 file /stage5/r104/sound @OUT@/r104-sound-armhf 0755 0 0
 file /stage5/etc/fstab.ram @HERE@/stage2/fstab 0644 0 0
+file /stage5/r104/system @HERE@/stage13/system 0755 0 0
+file /stage5/r104/ubi @OUT@/r104-ubi-armhf 0755 0 0
+file /stage5/r104/nand-guard @OUT@/r104-nand-guard-armhf 0755 0 0
+file /stage5/etc/fstab.nand @HERE@/stage13/fstab.nand 0644 0 0
+file /stage5/r104/to-nand @HERE@/../to-nand.sh 0755 0 0

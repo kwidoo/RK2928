@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage 13 (stage 7 plus a choice between Debian 8 and Debian 13 in /trixie): Debian from the SD card as the main system. Changes stay on the card, like under 3.0.
+# Stage 13: a choice of Debian 13 in the NAND, Debian 13 on the SD card (/trixie) and Debian 8 on the card. Changes stay where the system is.
 # The files of Debian that differ between 3.0 and 6.1 are not changed: ours lie over them, from RAM.
 export PATH=/bin
 /bin/busybox --install -s /bin
@@ -19,28 +19,46 @@ echo "R104-MAIN: init started"; uname -a
 [ -c /dev/fb0 ] || echo "R104-MAIN: no display (/dev/fb0), going on without it"
 D=/dev/mmcblk0
 i=0; while [ ! -b ${D}p2 ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
-[ -b ${D}p2 ] || fail "no SD card"
-mkdir -p /new /ram
+mkdir -p /new /ram /card
+CARD=1; [ -b ${D}p2 ] || { CARD=; echo "R104-MAIN: no SD card, only the NAND is left"; }
 # No RTC driver. Take the latest time the card knows, and never one before this build: 3.0 often runs in 2011.
 # Otherwise fsck finds dates in the future, repairs them and restarts.
-sb() { dd if=${D}p2 bs=1 skip=$((1024+$1)) count=$2 2>/dev/null | od -A n -t u$2 | tr -d ' '; }
+sb() { [ -n "$CARD" ] || { echo 0; return; }; dd if=${D}p2 bs=1 skip=$((1024+$1)) count=$2 2>/dev/null | od -A n -t u$2 | tr -d ' '; }
 later() { [ "${1:-0}" -gt "$now" ] && now=$1; }
 now=1798761600; later "$(sb 44 4)"; later "$(sb 48 4)"; later "$(sb 64 4)"
 date -s "@$((now+1))" > /dev/null
 state=$(sb 58 2)
 # Read only until Debian has run fsck. This mount only replays the journal.
-mkdir -p /card
-mount -t ext4 -o ro,noatime ${D}p2 /card || fail "cannot mount p2"
-# Which system: /trixie/.r104-next on the card holds "once" or "always", with "ram" after it to keep the changes in RAM.
-# No file, no usable /trixie or an unknown word: Debian 8, as before. "once" is removed before the start,
-# so that after a failed start the next power-on is Debian 8 again.
+[ -z "$CARD" ] || mount -t ext4 -o ro,noatime ${D}p2 /card || { echo "R104-MAIN: cannot mount p2, only the NAND is left"; CARD=; }
+# Which system: /trixie/.r104-next on the card holds
+#   always       Debian 13 on the card         once         the same for one start, then Debian 8
+#   nand         Debian 13 in the NAND         nand once    the same for one start, then Debian 13 on the card
+# "ram" after always or once keeps the changes in RAM. No file, no usable /trixie or an unknown word: Debian 8.
+# A one-time mark is changed before the start, so a failed start is not repeated.
+# If the NAND does not work, Debian 13 on the card starts, then Debian 8. Without a card the NAND is tried.
 SYS=; RAM=; N=/card/trixie/.r104-next; word=; opt=
 [ -f $N ] && read -r word opt < $N
-case $word in once|always) SYS=/trixie ;; '') ;; *) echo "R104-MAIN: unknown word in $N, starting Debian 8" ;; esac
-if [ -n "$SYS" ] && ! { [ -x /card/trixie/usr/sbin/init ] && [ -s /card/trixie/etc/inittab ]; }; then
+NAND=; [ -n "$CARD" ] || NAND=1
+case $word in once|always) SYS=/trixie ;; nand) SYS=/trixie; NAND=1 ;; '') ;; *) echo "R104-MAIN: unknown word in $N, starting Debian 8" ;; esac
+if [ "$SYS" = /trixie ] && ! { [ -x /card/trixie/usr/sbin/init ] && [ -s /card/trixie/etc/inittab ]; }; then
 	echo "R104-MAIN: /trixie is not complete, starting Debian 8"; SYS=
 fi
-[ -n "$SYS" ] && [ "$opt" = ram ] && RAM=1
+[ -n "$SYS" ] && [ "$word" != nand ] && [ "$opt" = ram ] && RAM=1
+if [ -n "$NAND" ] && [ "$opt" = once ]; then
+	# Written aside and renamed: after a power cut the file holds the old or the new word, never half of it
+	if [ "$state" = 1 ] && mount -o remount,rw /card && echo always > $N.new && sync && mv $N.new $N; then sync
+	else echo "R104-MAIN: cannot change the one-time mark, not starting from the NAND"; NAND=; fi
+	mount -o remount,ro /card || fail "remount"
+fi
+if [ -n "$NAND" ]; then
+	# The last file of a finished copy is /.r104-complete: without it the copy was cut off
+	if /stage5/r104/ubi attach && mount -t ubifs -o ro,noatime ubi0:debian /new; then
+		if [ -e /new/.r104-complete ] && [ -x /new/usr/sbin/init ] && [ -s /new/etc/inittab ]; then SYS=nand
+		else echo "R104-MAIN: Debian in the NAND is not complete"; umount /new; fi
+	fi
+	[ "$SYS" = nand ] || { NAND=; dmesg | grep -i ubi | tail -5; /stage5/r104/ubi detach; echo "R104-MAIN: not starting from the NAND"; }
+fi
+[ -n "$CARD$NAND" ] || fail "no SD card and no system in the NAND"
 if [ -n "$SYS" ] && [ "$word" = once ]; then
 	if [ "$state" = 1 ] && mount -o remount,rw /card && rm $N; then sync; else echo "R104-MAIN: cannot clear the one-time mark, starting Debian 8"; SYS=; RAM=; fi
 	mount -o remount,ro /card || fail "remount"
@@ -50,28 +68,30 @@ if [ -n "$RAM" ]; then
 	mkdir /over; mount -t tmpfs -o mode=755,size=256m tmpfs /over; mkdir /over/up /over/work
 	mount -t overlay -o lowerdir=/card/trixie,upperdir=/over/up,workdir=/over/work overlay /new || fail "overlay"
 	umount -l /over; umount /card
+elif [ "$SYS" = nand ]; then [ -z "$CARD" ] || umount /card || fail "umount /card"
 elif [ -n "$SYS" ]; then mount --bind /card/trixie /new && umount /card || fail "bind /trixie"
 else mount --move /card /new; fi
-[ -x /new/sbin/init ] || [ -L /new/sbin/init ] || fail "no Debian on p2"
+[ -x /new/sbin/init ] || [ -L /new/sbin/init ] || fail "no Debian"
 later "$(stat -c %Y /new/var/log/wtmp 2>/dev/null)"; [ "$now" -gt "$(date +%s)" ] && date -s "@$now" > /dev/null
 if [ ! -d /new/r104 ]; then
 	# First start only: an empty directory to mount our commands on
-	[ -n "$RAM" ] || [ "$state" = 1 ] || fail "file system state $state, start 3.0 once so that fsck repairs it"
+	[ -n "$RAM$NAND" ] || [ "$state" = 1 ] || fail "file system state $state, start 3.0 once so that fsck repairs it"
 	[ -n "$RAM" ] || mount -o remount,rw /new; mkdir /new/r104; [ -n "$RAM" ] || mount -o remount,ro /new || fail "remount"
 	[ -d /new/r104 ] || fail "cannot create /r104"
-	echo "R104-MAIN: created the empty directory /r104 on the card"
+	echo "R104-MAIN: created the empty directory /r104"
 fi
 mount -t tmpfs -o mode=755,size=16m tmpfs /ram
 cp -a /stage5/. /ram/; chmod 755 /ram/r104
 # fsck repairs on its own: without a battery the power may go at any time, and nobody sits at a console.
 sed 's/^#*FSCKFIX=.*/FSCKFIX=yes/' /new/etc/default/rcS > /ram/etc/rcS; grep -q ^FSCKFIX=yes /ram/etc/rcS || echo FSCKFIX=yes >> /ram/etc/rcS
-over() { [ -f "/new/$2" ] && mount --bind "/ram/etc/$1" "/new/$2" || echo "R104-MAIN: no $2 on the card"; }
+over() { [ -f "/new/$2" ] && mount --bind "/ram/etc/$1" "/new/$2" || echo "R104-MAIN: no $2 in this system"; }
 [ -z "$RAM" ] || cp /ram/etc/fstab.ram /ram/etc/fstab
+[ -z "$NAND" ] || cp /ram/etc/fstab.nand /ram/etc/fstab
 over fstab etc/fstab; over inittab etc/inittab; over modules etc/modules; over rc.local etc/rc.local
 over securetty etc/securetty; over rcS etc/default/rcS
 mount --bind /ram/r104 /new/r104 || fail "bind /r104"
 umount -l /ram
-echo "--- Debian $(cat /new/etc/debian_version), changes go to ${RAM:+RAM, not to }the card"
+echo "--- Debian $(cat /new/etc/debian_version), changes go to $(if [ -n "$NAND" ]; then echo "the NAND"; else echo "${RAM:+RAM, not to }the card"; fi)"
 mount --move /proc /new/proc; mount --move /sys /new/sys; mount --move /dev /new/dev
 echo "R104-MAIN: starting Debian /sbin/init"
 exec switch_root -c /dev/console /new /sbin/init

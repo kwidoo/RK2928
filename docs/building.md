@@ -40,6 +40,7 @@ Each stage adds one part, so a problem can be narrowed down. Choose one with `ST
 | 6 | stage 5, camera, read-only NAND, sound, accelerometer |
 | 7 | stage 6 as a normal system: **the SD card is writable**, on-screen keyboard |
 | 13 | stage 7 with a choice between Debian 8 and Debian 13, see [debian13.md](debian13.md) |
+| 13 with `NAND_AREA=yes` | UBI and UBIFS, Debian 13 from the NAND. **This kernel can write to the NAND**, in one area. Read [nand.md](nand.md#ubi-and-ubifs) first: the area and the bad blocks in the board file are those of our tablet |
 
 The device tree is shared by all stages and always describes the whole board.
 
@@ -52,4 +53,4 @@ The device tree is shared by all stages and always describes the whole board.
 - Wi-Fi settings come from the Debian on your card. Nothing is stored in the image.
 - In stages 2 to 5 the serial console accepts only the phrase `r104-login` before it shows a login prompt. From stage 6 on there is an ordinary login prompt after the self-check. This is protection against noise on the UART line.
 
-Helper commands: `/r104/screen`, `/r104/touch 60`, `/r104/cam live 60`, `/r104/power`, `/r104/nand info`, `/r104/accel 30`, `/r104/sound sides 10`, `/r104/restart [3.0|off]`, and in stages 7 and 13 `/r104/kbd toggle`.
+Helper commands: `/r104/screen`, `/r104/touch 60`, `/r104/cam live 60`, `/r104/power`, `/r104/nand info`, `/r104/accel 30`, `/r104/sound sides 10`, `/r104/restart [3.0|off]`, in stages 7 and 13 `/r104/kbd toggle`, in stage 13 `/r104/system`, and with `NAND_AREA=yes` also `/r104/ubi info`, `/r104/nand-guard` and `/r104/to-nand check`.

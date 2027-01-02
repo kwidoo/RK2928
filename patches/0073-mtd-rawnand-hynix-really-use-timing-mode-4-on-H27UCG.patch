@@ -1,0 +1,33 @@
+From ffa3ecdbbcd375a3c9adce723b28f98fd420e064 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 14:34:45 +0000
+Subject: [PATCH 73/73] mtd: rawnand: hynix: really use timing mode 4 on
+ H27UCG8T2A
+
+nand_choose_best_sdr_timings() without timings starts at mode 0 for a chip
+that is not ONFI, 100 ns a byte. Mode 4 gives the same value of NFC_FMWAIT,
+0x1081, that the vendor's kernel uses on the R104.
+
+Signed-off-by: Claude <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mtd/nand/raw/nand_hynix.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/nand/raw/nand_hynix.c b/drivers/mtd/nand/raw/nand_hynix.c
+index ea2fff07c..d7626c2f7 100644
+--- a/drivers/mtd/nand/raw/nand_hynix.c
++++ b/drivers/mtd/nand/raw/nand_hynix.c
+@@ -821,7 +821,8 @@ h27ucg8t2atrbc_choose_interface_config(struct nand_chip *chip,
+ {
+ 	onfi_fill_interface_config(chip, iface, NAND_SDR_IFACE, 4);
+ 
+-	return nand_choose_best_sdr_timings(chip, iface, NULL);
++	/* Without the timings given it would start, and end, at mode 0 */
++	return nand_choose_best_sdr_timings(chip, iface, &iface->timings.sdr);
+ }
+ 
+ static int h27ucg8t2etrbc_init(struct nand_chip *chip)
+-- 
+2.43.0
+

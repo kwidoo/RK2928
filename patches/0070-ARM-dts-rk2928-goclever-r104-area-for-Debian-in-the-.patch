@@ -1,0 +1,46 @@
+From 0d9dd906b9548b60b46b6838d2861d2d239c0dcf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:50:16 +0000
+Subject: [PATCH 70/73] ARM: dts: rk2928-goclever-r104: area for Debian in the
+ NAND
+
+Blocks 640-3827, SLC mode: about 2.7 GB for UBI.
+
+Signed-off-by: Claude <noreply@anthropic.com>
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm/boot/dts/rk2928-goclever-r104.dts | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/arch/arm/boot/dts/rk2928-goclever-r104.dts b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+index 8f35a1b04..d4e091b20 100644
+--- a/arch/arm/boot/dts/rk2928-goclever-r104.dts
++++ b/arch/arm/boot/dts/rk2928-goclever-r104.dts
+@@ -179,6 +179,23 @@ nand@0 {
+ 		nand-is-boot-medium;
+ 		rockchip,boot-blks = <12>;
+ 		rockchip,boot-ecc-strength = <24>;
++		/* The old Android data. Before it the loader and the kernels, after it the vendor's tables */
++		rockchip,write-blocks = <640 3188>;
++		/* Could not be read before the first write, most of them are factory bad */
++		rockchip,bad-blocks = <1594 1595 1780 1915 1981 2077 2264 2833 3383 3763>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <2>;
++			#size-cells = <2>;
++
++			/* 2 MiB a block. Only the lower pages are used: half the space, far fewer errors. */
++			partition@50000000 {
++				label = "debian";
++				reg = <0x0 0x50000000 0x1 0x8e800000>;
++				slc-mode;
++			};
++		};
+ 	};
+ };
+ 
+-- 
+2.43.0
+

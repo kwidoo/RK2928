@@ -179,6 +179,23 @@
 		nand-is-boot-medium;
 		rockchip,boot-blks = <12>;
 		rockchip,boot-ecc-strength = <24>;
+		/* The old Android data. Before it the loader and the kernels, after it the vendor's tables */
+		rockchip,write-blocks = <640 3188>;
+		/* Could not be read before the first write, most of them are factory bad */
+		rockchip,bad-blocks = <1594 1595 1780 1915 1981 2077 2264 2833 3383 3763>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <2>;
+			#size-cells = <2>;
+
+			/* 2 MiB a block. Only the lower pages are used: half the space, far fewer errors. */
+			partition@50000000 {
+				label = "debian";
+				reg = <0x0 0x50000000 0x1 0x8e800000>;
+				slc-mode;
+			};
+		};
 	};
 };
 

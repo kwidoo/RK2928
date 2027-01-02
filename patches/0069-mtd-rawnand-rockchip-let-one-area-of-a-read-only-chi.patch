@@ -1,0 +1,371 @@
+From 34b27b6f197ad1dcc140fa410b399acecc7f5904 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:50:15 +0000
+Subject: [PATCH 69/73] mtd: rawnand: rockchip: let one area of a read only
+ chip be written
+
+Everything outside rockchip,write-blocks is refused before the first command,
+WP# is released only for the one call. Marks in the OOB are not used, the
+vendor's layer keeps data there: bad blocks come from the device tree.
+
+Signed-off-by: Claude <noreply@anthropic.com>
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/mtd/nand/raw/Kconfig                  |  10 +
+ .../mtd/nand/raw/rockchip-nand-controller.c   | 248 +++++++++++++++++-
+ 2 files changed, 251 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+index 907cc3ca4..e2b4e2e1a 100644
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -461,6 +461,16 @@ config MTD_NAND_ROCKCHIP_RDONLY
+ 	  For boards whose flash holds the only copy of something, or while
+ 	  the driver is being brought up. If unsure, say N.
+ 
++config MTD_NAND_ROCKCHIP_AREA
++	bool "Rockchip NAND controller: let one area of a read only chip be written"
++	depends on MTD_NAND_ROCKCHIP_RDONLY
++	help
++	  For the GoClever R104, whose flash also holds the vendor's loader and
++	  both kernels in the vendor's own format. Everything of the read only
++	  option stays, except that the blocks named in the device tree by
++	  rockchip,write-blocks = <first count> can be erased and programmed,
++	  with ECC and scrambler only. If unsure, say N.
++
+ config MTD_NAND_PL35X
+ 	tristate "ARM PL35X NAND controller"
+ 	depends on OF || COMPILE_TEST
+diff --git a/drivers/mtd/nand/raw/rockchip-nand-controller.c b/drivers/mtd/nand/raw/rockchip-nand-controller.c
+index 5a37e84ac..7baf89548 100644
+--- a/drivers/mtd/nand/raw/rockchip-nand-controller.c
++++ b/drivers/mtd/nand/raw/rockchip-nand-controller.c
+@@ -211,6 +211,19 @@ struct rk_nfc {
+ 
+ 	/* Read only build: the chip takes parameter bytes, not data */
+ 	bool param_mode;
++
++#ifdef CONFIG_MTD_NAND_ROCKCHIP_AREA
++	/* The one block that may be erased and programmed now, or -1 */
++	int area_open;
++	/* A page of it has been started: 0x10 may follow */
++	bool area_prog;
++	/* From the DT, in erase blocks; nothing can be written without it */
++	u32 area_first, area_count;
++	struct mutex area_lock;
++	DECLARE_BITMAP(area_bad, 4096);
++	int (*nand_erase)(struct mtd_info *mtd, struct erase_info *instr);
++	int (*nand_write)(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops);
++#endif
+ };
+ 
+ /*
+@@ -527,6 +540,83 @@ static bool rk_nfc_param_allowed(u8 reg)
+ 	return memchr(regs, reg, sizeof(regs));
+ }
+ 
++#ifdef CONFIG_MTD_NAND_ROCKCHIP_AREA
++#define RK_AREA_PPB_SHIFT	8	/* 256 pages of 8 KiB in a block */
++
++/* Whatever the DT says: the loader, the kernels and the vendor's tables are outside */
++#define RK_AREA_MIN		640
++#define RK_AREA_END		3828
++
++static bool rk_nfc_area_block(struct rk_nfc *nfc, unsigned int block)
++{
++	return block >= RK_AREA_MIN && block < RK_AREA_END &&
++	       block >= nfc->area_first &&
++	       block - nfc->area_first < nfc->area_count;
++}
++
++/* Blocks that could not be read before the first use, or were given up since */
++static bool rk_nfc_area_bad(struct rk_nfc *nfc, unsigned int block)
++{
++	return block >= RK_AREA_END || test_bit(block, nfc->area_bad);
++}
++
++/* Row address of an operation, its last three address bytes, is in the open block */
++static bool rk_nfc_area_row(struct rk_nfc *nfc, const struct nand_op_instr *instr,
++			     unsigned int naddrs)
++{
++	const u8 *a;
++	u32 row;
++
++	if (instr->type != NAND_OP_ADDR_INSTR || instr->ctx.addr.naddrs != naddrs)
++		return false;
++
++	a = instr->ctx.addr.addrs + naddrs - 3;
++	row = a[0] | a[1] << 8 | a[2] << 16;
++
++	return nfc->area_open >= 0 && rk_nfc_area_block(nfc, nfc->area_open) &&
++	       row >> RK_AREA_PPB_SHIFT == nfc->area_open;
++}
++
++static bool rk_nfc_is_cmd(const struct nand_op_instr *instr, u8 opcode)
++{
++	return instr->type == NAND_OP_CMD_INSTR && instr->ctx.cmd.opcode == opcode;
++}
++
++/* The three writing operations, in exactly the shape nand_base.c gives them */
++static bool rk_nfc_area_op(struct rk_nfc *nfc, const struct nand_operation *op,
++			    bool check_only)
++{
++	const struct nand_op_instr *in = op->instrs;
++	bool start, end;
++
++	if (op->ninstrs == 4 && rk_nfc_is_cmd(in, NAND_CMD_ERASE1) &&
++	    rk_nfc_area_row(nfc, in + 1, 3) &&
++	    rk_nfc_is_cmd(in + 2, NAND_CMD_ERASE2) &&
++	    in[3].type == NAND_OP_WAITRDY_INSTR) {
++		if (!check_only)
++			nfc->area_prog = false;
++		return true;
++	}
++
++	start = op->ninstrs == 2 && rk_nfc_is_cmd(in, NAND_CMD_SEQIN) &&
++		rk_nfc_area_row(nfc, in + 1, 5) &&
++		!in[1].ctx.addr.addrs[0] && !in[1].ctx.addr.addrs[1];
++	end = op->ninstrs == 2 && nfc->area_open >= 0 && nfc->area_prog &&
++	      rk_nfc_is_cmd(in, NAND_CMD_PAGEPROG) &&
++	      in[1].type == NAND_OP_WAITRDY_INSTR;
++	if (!check_only)
++		nfc->area_prog = start;
++
++	return start || end;
++}
++#else
++static bool rk_nfc_area_op(struct rk_nfc *nfc, const struct nand_operation *op,
++			    bool check_only)
++{
++	return false;
++}
++#endif
++
+ /* Nothing of a refused operation reaches the chip, not even its first command. */
+ static int rk_nfc_check_op(struct nand_chip *chip,
+ 			   const struct nand_operation *op, bool check_only)
+@@ -535,6 +625,9 @@ static int rk_nfc_check_op(struct nand_chip *chip,
+ 	bool param = nfc->param_mode;
+ 	unsigned int i;
+ 
++	if (!param && rk_nfc_area_op(nfc, op, check_only))
++		return 0;
++
+ 	for (i = 0; i < op->ninstrs; i++) {
+ 		const struct nand_op_instr *instr = &op->instrs[i];
+ 
+@@ -571,6 +664,138 @@ static int rk_nfc_check_op(struct nand_chip *chip,
+ 	return -EPERM;
+ }
+ 
++#ifdef CONFIG_MTD_NAND_ROCKCHIP_AREA
++/* The level of WP# is changed only with the controller held, others may be reading */
++static void rk_nfc_area_wp(struct nand_chip *chip, int block)
++{
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++	u32 val;
++
++	mutex_lock(&chip->controller->lock);
++	nfc->area_open = block;
++	nfc->area_prog = false;
++	val = readl(nfc->regs + NFC_FMCTL) & ~FMCTL_WP;
++	writel(block < 0 ? val : val | FMCTL_WP, nfc->regs + NFC_FMCTL);
++	udelay(2);
++	mutex_unlock(&chip->controller->lock);
++}
++
++/* WP# is released only for one call, and the call may not leave one block of the area. */
++static int rk_nfc_area_begin(struct mtd_info *mtd, loff_t from, u64 len)
++{
++	struct nand_chip *chip = mtd_to_nand(mtd);
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++	unsigned int block = mtd_div_by_eb(from, mtd);
++
++	if (mtd->erasesize != SZ_2M || mtd->writesize != SZ_8K ||
++	    !len || len > mtd->erasesize || from < 0 ||
++	    mtd_div_by_eb(from + len - 1, mtd) != block ||
++	    !rk_nfc_area_block(nfc, block)) {
++		dev_warn_ratelimited(nfc->dev, "write or erase of block %u refused\n", block);
++		return -EROFS;
++	}
++	if (rk_nfc_area_bad(nfc, block))
++		return -EIO;
++
++	mutex_lock(&nfc->area_lock);
++	rk_nfc_area_wp(chip, block);
++
++	return 0;
++}
++
++static void rk_nfc_area_end(struct mtd_info *mtd)
++{
++	struct nand_chip *chip = mtd_to_nand(mtd);
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++
++	rk_nfc_area_wp(chip, -1);
++	mutex_unlock(&nfc->area_lock);
++}
++
++static int rk_nfc_area_isbad(struct mtd_info *mtd, loff_t ofs)
++{
++	return rk_nfc_area_bad(nand_get_controller_data(mtd_to_nand(mtd)),
++			       mtd_div_by_eb(ofs, mtd));
++}
++
++/*
++ * Only until the next start: the usual marks are of no use on this chip, the
++ * vendor's layer keeps its own data in their place. UBI finds such a block
++ * again by itself, and the message tells which one to add to the DT.
++ */
++static int rk_nfc_area_markbad(struct mtd_info *mtd, loff_t ofs)
++{
++	struct rk_nfc *nfc = nand_get_controller_data(mtd_to_nand(mtd));
++	unsigned int block = mtd_div_by_eb(ofs, mtd);
++
++	if (!rk_nfc_area_block(nfc, block))
++		return -EROFS;
++	dev_warn(nfc->dev, "block %u has gone bad\n", block);
++	set_bit(block, nfc->area_bad);
++
++	return 0;
++}
++
++static int rk_nfc_area_erase(struct mtd_info *mtd, struct erase_info *instr)
++{
++	struct rk_nfc *nfc = nand_get_controller_data(mtd_to_nand(mtd));
++	int ret = rk_nfc_area_begin(mtd, instr->addr, instr->len);
++
++	if (ret)
++		return ret;
++	ret = nfc->nand_erase(mtd, instr);
++	rk_nfc_area_end(mtd);
++
++	return ret;
++}
++
++static int rk_nfc_area_write(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops)
++{
++	struct rk_nfc *nfc = nand_get_controller_data(mtd_to_nand(mtd));
++	int ret;
++
++	/* Whole pages with ECC and scrambler, nothing raw and no OOB alone */
++	if (ops->mode == MTD_OPS_RAW || !ops->datbuf)
++		return -EROFS;
++	ret = rk_nfc_area_begin(mtd, to, ops->len);
++	if (ret)
++		return ret;
++	ret = nfc->nand_write(mtd, to, ops);
++	rk_nfc_area_end(mtd);
++
++	return ret;
++}
++
++static void rk_nfc_area_init(struct nand_chip *chip)
++{
++	struct mtd_info *mtd = nand_to_mtd(chip);
++	struct rk_nfc *nfc = nand_get_controller_data(chip);
++	struct device_node *np = nand_get_flash_node(chip);
++	u32 block;
++	int i;
++
++	mutex_init(&nfc->area_lock);
++	nfc->area_open = -1;
++	if (of_property_read_u32_index(np, "rockchip,write-blocks", 0, &nfc->area_first) ||
++	    of_property_read_u32_index(np, "rockchip,write-blocks", 1, &nfc->area_count))
++		nfc->area_count = 0;
++	for (i = 0; !of_property_read_u32_index(np, "rockchip,bad-blocks", i, &block); i++)
++		if (block < RK_AREA_END)
++			set_bit(block, nfc->area_bad);
++
++	/* No look at marks in the OOB before an erase, see above */
++	chip->options |= NAND_NO_BBM_QUIRK;
++	nfc->nand_erase = mtd->_erase;
++	nfc->nand_write = mtd->_write_oob;
++	mtd->_erase = rk_nfc_area_erase;
++	mtd->_write_oob = rk_nfc_area_write;
++	mtd->_block_isbad = rk_nfc_area_isbad;
++	mtd->_block_markbad = rk_nfc_area_markbad;
++	dev_info(nfc->dev, "%u blocks from %u can be written, nothing else\n",
++		 nfc->area_count, nfc->area_first);
++}
++#endif
++
+ static void rk_nfc_make_rdonly(struct nand_chip *chip)
+ {
+ 	struct mtd_info *mtd = nand_to_mtd(chip);
+@@ -578,15 +803,19 @@ static void rk_nfc_make_rdonly(struct nand_chip *chip)
+ 	u8 status = 0;
+ 	int ret;
+ 
++#ifdef CONFIG_MTD_NAND_ROCKCHIP_AREA
++	rk_nfc_area_init(chip);
++#else
+ 	mtd->flags &= ~(MTD_WRITEABLE | MTD_BIT_WRITEABLE);
+ 	mtd->flags |= MTD_NO_ERASE;
+ 	mtd->_erase = NULL;
+-	mtd->_write = NULL;
+-	mtd->_panic_write = NULL;
+ 	mtd->_write_oob = NULL;
+ 	mtd->_block_markbad = NULL;
+ 	/* The vendor's translation layer puts its data where the marks were. */
+ 	mtd->_block_isbad = NULL;
++#endif
++	mtd->_write = NULL;
++	mtd->_panic_write = NULL;
+ 
+ 	nand_select_target(chip, 0);
+ 	ret = nand_status_op(chip, &status);
+@@ -683,7 +912,8 @@ static void rk_nfc_xfer_start(struct rk_nfc *nfc, u8 rw, u8 n_KB,
+ {
+ 	u32 dma_reg, fl_reg, bch_reg;
+ 
+-	if (IS_ENABLED(CONFIG_MTD_NAND_ROCKCHIP_RDONLY))
++	if (IS_ENABLED(CONFIG_MTD_NAND_ROCKCHIP_RDONLY) &&
++	    !IS_ENABLED(CONFIG_MTD_NAND_ROCKCHIP_AREA))
+ 		rw = NFC_READ;
+ 
+ 	dma_reg = DMA_ST | ((!rw) << DMA_WR) | DMA_EN | (2 << DMA_AHB_SIZE) |
+@@ -791,7 +1021,7 @@ static void rk_nfc_v6_bch_flush(struct nand_chip *chip)
+ 	rk_nfc_hw_ecc_setup(chip, ecc);
+ }
+ 
+-#ifdef CONFIG_MTD_NAND_ROCKCHIP_RDONLY
++#if defined(CONFIG_MTD_NAND_ROCKCHIP_RDONLY) && !defined(CONFIG_MTD_NAND_ROCKCHIP_AREA)
+ static int rk_nfc_write_page_raw(struct nand_chip *chip, const u8 *buf,
+ 				 int oob_on, int page)
+ {
+@@ -821,7 +1051,7 @@ static int rk_nfc_write_page_raw(struct nand_chip *chip, const u8 *buf,
+ 	struct rk_nfc *nfc = nand_get_controller_data(chip);
+ 	struct mtd_info *mtd = nand_to_mtd(chip);
+ 	struct nand_ecc_ctrl *ecc = &chip->ecc;
+-	int i, pages_per_blk;
++	int i, pages_per_blk, ret;
+ 
+ 	pages_per_blk = mtd->erasesize / mtd->writesize;
+ 	if ((chip->options & NAND_IS_BOOT_MEDIUM) &&
+@@ -891,7 +1121,9 @@ static int rk_nfc_write_page_raw(struct nand_chip *chip, const u8 *buf,
+ 		       ecc->bytes);
+ 	}
+ 
+-	nand_prog_page_begin_op(chip, page, 0, NULL, 0);
++	ret = nand_prog_page_begin_op(chip, page, 0, NULL, 0);
++	if (ret)
++		return ret;
+ 	rk_nfc_write_buf(nfc, nfc->page_buf, mtd->writesize + mtd->oobsize);
+ 	return nand_prog_page_end_op(chip);
+ }
+@@ -911,7 +1143,9 @@ static int rk_nfc_write_page_hwecc(struct nand_chip *chip, const u8 *buf,
+ 	u32 tmp;
+ 	u8 *oob;
+ 
+-	nand_prog_page_begin_op(chip, page, 0, NULL, 0);
++	ret = nand_prog_page_begin_op(chip, page, 0, NULL, 0);
++	if (ret)
++		return ret;
+ 
+ 	if (buf)
+ 		memcpy(nfc->page_buf, buf, mtd->writesize);
+-- 
+2.43.0
+
